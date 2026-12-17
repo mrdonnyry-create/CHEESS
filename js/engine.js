@@ -1,0 +1,380 @@
+/* ============================================================
+   engine.js — 規則核心
+   10×10 棋盤、走法產生、指揮點經濟、秘密佇列適應執行、預定吃回。純邏輯，不碰 DOM。
+   全域 script（非 ES module）：載入順序見 index.html，勿任意調換。
+   ============================================================ */
+
+"use strict";
+/*CORE START*/
+
+var _rng=Math.random;
+function rand(){return _rng();}
+function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;var t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+var N = 10;
+var BACK_RANK = ["n","r","b","n","q","k","n","b","r","n"];
+var VALUES = {p:120,e:280,n:360,b:330,r:480,q:900,k:20000};
+var NAMES = {p:"兵",e:"精兵",n:"馬",b:"象",r:"車",q:"后",k:"王"};
+var GLYPHS = {p:"♟",e:"♟",n:"♞",b:"♝",r:"♜",q:"♛",k:"♚"};
+var RANGE = {r:4,b:4,q:5}; /* sliding range caps */
+/* Economy rules (v5 A/B tested in bot-vs-bot simulation):
+   blackStart = command points black starts with;
+   pointCap = command point cap; maxQueue = longest burst/counter
+   queue; pieceMax = times one piece may move inside a queue;
+   costMode (burst only): "steps-1" first step free, "steps" 1 point
+   per step, "escalating" extra moves cost 1,2,3,4 (5 steps = 10).
+   v7 counter-burst rebalance: countering used to be stronger than
+   attacking (defender moved first, same price), so now the counter
+   pays full price — counterCost(len) = len, first step NOT free —
+   and execution starts with the attacker (see buildBurstSeq).
+   v8: counterMax caps the counter queue below the burst cap
+   (burst 5 steps, counter 4) so a saved-up offensive always
+   out-scales the improvised counter by at least one step. */
+var RULES = {blackStart:0, costMode:"steps-1", pointCap:8,
+  maxQueue:5, counterMax:4, pieceMax:2};
+function burstCost(len){
+  if(len<=0)return 0;
+  if(RULES.costMode==="steps")return len;
+  if(RULES.costMode==="escalating")return (len-1)*len/2;
+  return len-1;
+}
+function counterCost(len){
+  /* 大反擊：每步 1 點，首步不免費 (1 step = 1, ..., 4 steps = 4) */
+  return len<=0?0:len;
+}
+function maxQueueLen(points){
+  /* longest burst queue affordable with `points` command points */
+  var n=0;
+  while(n<RULES.maxQueue&&burstCost(n+1)<=points)n++;
+  return n;
+}
+function maxCounterLen(points){
+  /* longest counter queue allowed: 1 point per step and at most
+     RULES.counterMax steps (v8 cap, below the 5-step burst cap) */
+  return Math.max(0,Math.min(RULES.counterMax,points||0));
+}
+/* Execution sequence for a burst. counterLen === null means the
+   defender chose the single free reaction: reaction first, then all
+   attacker steps consecutively. Otherwise both queues are locked
+   blind and alternate starting with the ATTACKER — 攻1, 反1, 攻2,
+   反2, ... — the first strike always lands; when one queue runs
+   out its slots are simply empty and the other side's remaining
+   steps continue in order (counter of 1: 攻1 反1 攻2 攻3 ...). */
+function buildBurstSeq(queueLen,counterLen){
+  var seq=[],i;
+  if(counterLen===null||counterLen===undefined){
+    seq.push({side:"def",kind:"live",prefix:"反應"});
+    for(i=0;i<queueLen;i++)
+      seq.push({side:"atk",kind:"queued",i:i,prefix:"攻"+(i+1)});
+    return seq;
+  }
+  var len=Math.max(queueLen,counterLen);
+  for(i=0;i<len;i++){
+    if(i<queueLen)
+      seq.push({side:"atk",kind:"queued",i:i,prefix:"攻"+(i+1)});
+    if(i<counterLen)
+      seq.push({side:"def",kind:"queued",i:i,prefix:"反"+(i+1)});
+  }
+  return seq;
+}
+
+function idx(r,c){return r*N+c;}
+function inB(r,c){return r>=0&&r<N&&c>=0&&c<N;}
+function opp(color){return color==="w"?"b":"w";}
+function coord(r,c){return "abcdefghij"[c]+(N-r);}
+
+function initialBoard(){
+  var board=new Array(N*N).fill(null), id=1, c;
+  for(c=0;c<N;c++){
+    board[idx(0,c)]={t:BACK_RANK[c],c:"b",id:id++};
+    board[idx(1,c)]={t:"p",c:"b",id:id++};
+    board[idx(8,c)]={t:"p",c:"w",id:id++};
+    board[idx(9,c)]={t:BACK_RANK[c],c:"w",id:id++};
+  }
+  return board;
+}
+function cloneBoard(board){
+  var out=new Array(N*N);
+  for(var i=0;i<N*N;i++){var p=board[i];
+    out[i]=p?{t:p.t,c:p.c,id:p.id}:null;}
+  return out;
+}
+
+var KNIGHT_D=[[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]];
+var ORTHO_D=[[-1,0],[1,0],[0,-1],[0,1]];
+var KING_D=[[-1,-1],[-1,0],[-1,1],[0,-1],[0,1],[1,-1],[1,0],[1,1]];
+var ROOK_D=ORTHO_D;
+var BISHOP_D=[[-1,-1],[-1,1],[1,-1],[1,1]];
+var KNIGHT_ALL_D=KNIGHT_D.concat(ORTHO_D);
+var QUEEN_D=ROOK_D.concat(BISHOP_D);
+var ATTACK_RAYS=[{dirs:ROOK_D,types:{r:4,q:5}},{dirs:BISHOP_D,types:{b:4,q:5}}];
+var SHIELD_W=[[-1,-1],[-1,0],[-1,1],[0,-1],[0,1]];
+var SHIELD_B=[[1,-1],[1,0],[1,1],[0,-1],[0,1]];
+var KING_RAYS=[{dirs:ROOK_D,types:{r:1,q:1}},{dirs:BISHOP_D,types:{b:1,q:1}}];
+
+function genMoves(board,color,excludeIds,planMode){
+  /* planMode: secret burst/counter planning only. A destination held
+     by your OWN piece is queueable as a conditional recapture
+     (預定吃回): if the opponent captures that piece first, an enemy
+     will be standing there at execution and your queued piece eats
+     it. Pawn straight-forward is excluded (an enemy there blocks,
+     it is not a capture). Such moves carry cond:true. */
+  var moves=[],r,c,i;
+  for(r=0;r<N;r++)for(c=0;c<N;c++){
+    var p=board[idx(r,c)];
+    if(!p||p.c!==color)continue;
+    if(excludeIds&&excludeIds[p.id])continue;
+    if(p.t==="p"){
+      var dir=color==="w"?-1:1, startRow=color==="w"?8:1;
+      if(inB(r+dir,c)&&!board[idx(r+dir,c)]){
+        moves.push({fr:r,fc:c,tr:r+dir,tc:c});
+        if(r===startRow&&!board[idx(r+2*dir,c)])moves.push({fr:r,fc:c,tr:r+2*dir,tc:c});
+      }
+      for(var dci=0;dci<2;dci++){
+        var tr=r+dir,tc=c+(dci?1:-1);
+        if(inB(tr,tc)){var q=board[idx(tr,tc)];if(!q||q.c!==color)moves.push({fr:r,fc:c,tr:tr,tc:tc});
+          else if(planMode)moves.push({fr:r,fc:c,tr:tr,tc:tc,cond:true});}
+      }
+    }else if(p.t==="n"||p.t==="k"||p.t==="e"){
+      var ds=p.t==="n"?KNIGHT_ALL_D:KING_D; /* 精兵: king-like 1 step, 8 dirs */
+      for(i=0;i<ds.length;i++){
+        var tr2=r+ds[i][0],tc2=c+ds[i][1];
+        if(!inB(tr2,tc2))continue;
+        var q2=board[idx(tr2,tc2)];
+        if(!q2||q2.c!==color)moves.push({fr:r,fc:c,tr:tr2,tc:tc2});
+        else if(planMode)moves.push({fr:r,fc:c,tr:tr2,tc:tc2,cond:true});
+      }
+    }else{
+      var dirs=p.t==="r"?ROOK_D:(p.t==="b"?BISHOP_D:QUEEN_D);
+      var cap=RANGE[p.t];
+      for(i=0;i<dirs.length;i++){
+        var tr3=r,tc3=c,step=0;
+        while(step<cap){
+          tr3+=dirs[i][0];tc3+=dirs[i][1];step++;
+          if(!inB(tr3,tc3))break;
+          var q3=board[idx(tr3,tc3)];
+          if(!q3)moves.push({fr:r,fc:c,tr:tr3,tc:tc3});
+          else{if(q3.c!==color)moves.push({fr:r,fc:c,tr:tr3,tc:tc3});
+            else if(planMode)moves.push({fr:r,fc:c,tr:tr3,tc:tc3,cond:true});
+            break;}
+        }
+      }
+    }
+  }
+  return moves;
+}
+
+function genPlanMoves(board,color,excludeIds){
+  return genMoves(board,color,excludeIds,true);
+}
+function attackedSet(board,by){
+  var set=new Uint8Array(N*N),r,c,i;
+  for(r=0;r<N;r++)for(c=0;c<N;c++){
+    var p=board[idx(r,c)];
+    if(!p||p.c!==by)continue;
+    if(p.t==="p"){
+      var dir=by==="w"?-1:1,rr=r+dir;
+      if(rr>=0&&rr<N){
+        if(c>0)set[idx(rr,c-1)]=1;
+        if(c<N-1)set[idx(rr,c+1)]=1;
+      }
+    }else if(p.t==="n"||p.t==="k"||p.t==="e"){
+      var ds=p.t==="n"?KNIGHT_ALL_D:KING_D; /* incl. knight orthogonal step + 精兵 */
+      for(i=0;i<ds.length;i++){
+        var tr=r+ds[i][0],tc=c+ds[i][1];
+        if(inB(tr,tc))set[idx(tr,tc)]=1;
+      }
+    }else{
+      var dirs=p.t==="r"?ROOK_D:(p.t==="b"?BISHOP_D:QUEEN_D);
+      var cap=RANGE[p.t];
+      for(i=0;i<dirs.length;i++){
+        var tr2=r,tc2=c,step=0;
+        while(step<cap){
+          tr2+=dirs[i][0];tc2+=dirs[i][1];step++;
+          if(!inB(tr2,tc2))break;
+          set[idx(tr2,tc2)]=1;
+          if(board[idx(tr2,tc2)])break;
+        }
+      }
+    }
+  }
+  return set;
+}
+function attackedSets(board){
+  var sets=[new Uint8Array(N*N),new Uint8Array(N*N)],r,c,i;
+  for(r=0;r<N;r++)for(c=0;c<N;c++){
+    var p=board[idx(r,c)];
+    if(!p)continue;
+    var set=sets[p.c==="w"?0:1];
+    if(p.t==="p"){
+      var dir=p.c==="w"?-1:1,rr=r+dir;
+      if(rr>=0&&rr<N){
+        if(c>0)set[idx(rr,c-1)]=1;
+        if(c<N-1)set[idx(rr,c+1)]=1;
+      }
+    }else if(p.t==="n"||p.t==="k"||p.t==="e"){
+      var ds=p.t==="n"?KNIGHT_ALL_D:KING_D;
+      for(i=0;i<ds.length;i++){
+        var tr=r+ds[i][0],tc=c+ds[i][1];
+        if(inB(tr,tc))set[idx(tr,tc)]=1;
+      }
+    }else{
+      var dirs=p.t==="r"?ROOK_D:(p.t==="b"?BISHOP_D:QUEEN_D);
+      var cap=RANGE[p.t];
+      for(i=0;i<dirs.length;i++){
+        var tr2=r,tc2=c,step=0;
+        while(step<cap){
+          tr2+=dirs[i][0];tc2+=dirs[i][1];step++;
+          if(!inB(tr2,tc2))break;
+          set[idx(tr2,tc2)]=1;
+          if(board[idx(tr2,tc2)])break;
+        }
+      }
+    }
+  }
+  return sets;
+}
+function findKing(board,color){
+  for(var i=0;i<N*N;i++){var p=board[i];if(p&&p.t==="k"&&p.c===color)return {r:Math.floor(i/N),c:i%N};}
+  return null;
+}
+function kingAttacked(board,color){
+  var k=findKing(board,color);
+  if(!k)return false;
+  return attackersTo(board,k.r,k.c,opp(color)).length>0;
+}
+
+/* Transformation: pawn crossing midline -> 精兵 (e, king-like);
+   pawn/精兵 reaching the final rank -> queen. No choice picker. */
+function transformType(p,tr){
+  if(p.t!=="p"&&p.t!=="e")return null;
+  var finalRank=p.c==="w"?0:N-1;
+  if(tr===finalRank)return "q";
+  if(p.t==="p"&&(p.c==="w"?tr<=4:tr>=5))return "e";
+  return null;
+}
+function isPromotion(board,m){
+  var p=board[idx(m.fr,m.fc)];
+  return !!(p&&transformType(p,m.tr));
+}
+function applyOnBoard(board,m,promo){
+  var p=board[idx(m.fr,m.fc)], q=board[idx(m.tr,m.tc)];
+  board[idx(m.fr,m.fc)]=null;
+  var promoted=transformType(p,m.tr);
+  if(promoted)p={t:promoted,c:p.c,id:p.id};
+  board[idx(m.tr,m.tc)]=p;
+  return {captured:q||null,promoted:promoted,winner:(q&&q.t==="k")?p.c:null};
+}
+
+/* Adaptive execution of a secretly-queued move. Instead of fizzling
+   whenever the board changed, the piece does its best:
+   - capture target moved away -> still move to the planned square
+   - sliding path blocked -> stop at farthest reachable square on the
+     planned line ("受阻，停在X")
+   - only truly impossible steps fail, always with a plain reason. */
+function adaptQueued(board,color,m){
+  /* Locate the queued piece by id, not by its planned square: if an
+     earlier queued step of the same piece adapted to a different
+     square (blocked short, target moved), this step still executes
+     from wherever the piece actually is. */
+  var cur=null,i;
+  for(i=0;i<N*N;i++){
+    var q0=board[i];
+    if(q0&&q0.id===m.pieceId){cur={r:Math.floor(i/N),c:i%N,p:q0};break;}
+  }
+  if(!cur||cur.p.c!==color)
+    return {ok:false,reason:"棋子已被吃掉"};
+  var p=cur.p;
+  var legal=genMoves(board,color,null).filter(function(x){
+    return x.fr===cur.r&&x.fc===cur.c;
+  });
+  function isLegal(tr,tc){
+    for(var j=0;j<legal.length;j++)
+      if(legal[j].tr===tr&&legal[j].tc===tc)return true;
+    return false;
+  }
+  /* Was the planned capture target really there, and where is it now?
+     Only claim "目標已移動" when that exact piece still exists on a
+     different square; if it was captured meanwhile, say so; a plain
+     move landing on its planned square needs no note at all. */
+  function captureNote(dest){
+    if(m.cond){
+      if(dest&&dest.c!==color)return "預定吃回成功，吃掉"+NAMES[dest.t];
+      if(!dest)return "預定吃回格已空，走到原定格子";
+      return null;
+    }
+    if(!m.capT)return dest?"意外吃到"+NAMES[dest.t]:null;
+    if(dest&&m.capId&&dest.id===m.capId)return null; /* ate the target */
+    if(dest&&!m.capId&&dest.t===m.capT)return null;  /* legacy queue */
+    var targetAlive=false;
+    if(m.capId){
+      for(var j=0;j<N*N;j++)
+        if(board[j]&&board[j].id===m.capId)targetAlive=true;
+    }
+    if(dest)
+      return targetAlive?"目標已移動，改吃"+NAMES[dest.t]
+                        :"原定目標已不在，改吃"+NAMES[dest.t];
+    if(m.capId)
+      return targetAlive?"目標已移動，只走到原定格子"
+                        :"原定目標已被吃掉，只走到原定格子";
+    return "目標已移動，只走到原定格子";
+  }
+  var dest=board[idx(m.tr,m.tc)];
+  /* Conditional recapture (預定吃回): own piece still standing there
+     means the opponent never took it — fail plainly, never capture
+     your own piece, and do not slide partway as a consolation. */
+  if(m.cond&&dest&&dest.c===color&&cur.r===m.fr&&cur.c===m.fc)
+    return {ok:false,reason:"自己的"+NAMES[dest.t]+"還在原地，預定吃回失效"};
+  if(isLegal(m.tr,m.tc)){
+    return {ok:true,move:{fr:cur.r,fc:cur.c,tr:m.tr,tc:m.tc},
+      note:captureNote(dest)};
+  }
+  /* Piece is not on its planned square (earlier step adapted): try the
+     same relative move from where it actually stands. */
+  var dr0=cur.r-m.fr, dc0=cur.c-m.fc;
+  if(dr0||dc0){
+    var ttr=m.tr+dr0, ttc=m.tc+dc0;
+    if(inB(ttr,ttc)&&isLegal(ttr,ttc)){
+      var td=board[idx(ttr,ttc)];
+      return {ok:true,move:{fr:cur.r,fc:cur.c,tr:ttr,tc:ttc},
+        note:"前一步位置改變，改走"+coord(ttr,ttc)+
+          (td?"，吃掉"+NAMES[td.t]:"")};
+    }
+  }
+  /* Partial move along the planned line (sliding blocked, destination
+     occupied by own piece...): stop at the farthest reachable square
+     toward the planned destination. */
+  function partialToward(tr,tc){
+    var dr=tr-cur.r, dc=tc-cur.c;
+    var steps=Math.max(Math.abs(dr),Math.abs(dc));
+    if(steps<=1||!(dr===0||dc===0||Math.abs(dr)===Math.abs(dc)))return null;
+    var sr=dr===0?0:dr/Math.abs(dr), sc=dc===0?0:dc/Math.abs(dc);
+    var best=null,s;
+    for(s=1;s<steps;s++){
+      var rr=cur.r+sr*s, cc=cur.c+sc*s;
+      if(isLegal(rr,cc))best={tr:rr,tc:cc};
+      else break;
+    }
+    return best;
+  }
+  var best=partialToward(m.tr,m.tc);
+  if(!best&&(dr0||dc0))best=partialToward(m.tr+dr0,m.tc+dc0);
+  if(best){
+    var bq=board[idx(best.tr,best.tc)];
+    return {ok:true,
+      move:{fr:cur.r,fc:cur.c,tr:best.tr,tc:best.tc},
+      note:bq?"路徑受阻，改吃"+NAMES[bq.t]+"停在"+coord(best.tr,best.tc)
+             :"路徑受阻，停在"+coord(best.tr,best.tc)};
+  }
+  if(dest&&dest.c===color)
+    return {ok:false,reason:"目標格被自己棋子佔住"};
+  if(p.t==="p"&&m.tc===cur.c)
+    return {ok:false,reason:"兵的前方被擋住"};
+  if(p.t==="r"||p.t==="b"||p.t==="q")
+    return {ok:false,reason:"路徑被擋住，無處可停"};
+  return {ok:false,reason:"走法已失效（局勢改變）"};
+}
+function validateQueued(board,color,m){
+  var a=adaptQueued(board,color,m);
+  return a.ok?{ok:true}:{ok:false,reason:a.reason};
+}
+

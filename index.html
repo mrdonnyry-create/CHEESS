@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="color-scheme" content="light dark" />
+<link rel="icon" href="data:," />
+<title>線上對戰・新版西洋棋 10×10 v9</title>
+<link rel="stylesheet" href="css/style.css" />
+</head>
+<body data-screen="menu">
+<main>
+  <div id="statusbar">
+    <button id="btn-back-menu" type="button">← 主選單</button>
+    <div id="status">你的回合（白方）</div>
+    <div id="turninfo">第 1 回合</div>
+  </div>
+
+  <div id="layout">
+  <div id="boardcol">
+  <div class="prow" id="row-top"></div>
+
+  <div id="boardwrap">
+    <div id="board" role="grid" aria-label="10乘10棋盤"></div>
+    <svg id="arrow" viewBox="0 0 10 10" preserveAspectRatio="none" aria-hidden="true"></svg>
+    <div id="animlayer" aria-hidden="true"></div>
+    <div id="gameover" class="overlay"><div class="card">
+      <div class="big" id="go-title"></div>
+      <div class="sub" id="go-sub"></div>
+      <button id="again" type="button">再來一局</button>
+      <button id="go-undo" type="button">悔棋，回到上一回合</button>
+    </div></div>
+  </div>
+
+  <div class="prow" id="row-bottom"></div>
+  </div><!-- /boardcol -->
+  <div id="sidecol">
+  <div id="reviewbar">
+    <button class="btn" id="btn-review-prev" type="button">◀ 上一步</button>
+    <div id="review-info">最新局面</div>
+    <button class="btn" id="btn-review-next" type="button" disabled>下一步 ▶</button>
+    <button class="btn primary" id="btn-review-latest" type="button" disabled>回到最新</button>
+  </div>
+  <div id="queuebar"></div>
+  <div id="counterbar">
+    <div class="ctitle" id="counter-title">⚔ 電腦發動大攻勢！你要怎麼應對？</div>
+    <div class="cdesc" id="counter-desc"></div>
+    <div class="crow">
+      <button class="btn" id="btn-counter-react" type="button">反應一步（免費）</button>
+      <button class="btn primary" id="btn-counter-burst" type="button">大反擊（秘密排 1–4 步）</button>
+    </div>
+  </div>
+
+  <div id="specbar">
+    <div id="spec-head">
+      <span id="spec-title">精選對局</span>
+      <span id="spec-progress"></span>
+    </div>
+    <div id="spec-progressbar"><div id="spec-progressfill"></div></div>
+    <div id="spec-comment">準備開始…</div>
+    <div class="specrow">
+      <button class="btn primary" id="btn-spec-play" type="button">⏸ 暫停</button>
+      <button class="btn" id="btn-spec-step" type="button">下一步 ▸</button>
+      <div class="seg" id="seg-speed">
+        <button type="button" data-speed="slow">慢</button>
+        <button type="button" data-speed="normal" class="on">正常</button>
+        <button type="button" data-speed="fast">快</button>
+      </div>
+    </div>
+    <div class="specrow" style="margin-top:5px">
+      <button class="btn" id="btn-spec-restart" type="button">↺ 重播</button>
+      <button class="btn" id="btn-spec-new" type="button">換一局</button>
+      <button class="btn" id="btn-spec-curated" type="button">精選對局</button>
+      <button class="btn" id="btn-spec-exit" type="button">退出觀戰</button>
+    </div>
+  </div>
+
+  <div class="ctlrow" id="ctl1">
+    <button class="btn primary" id="btn-burst" type="button">大攻勢</button>
+    <button class="btn" id="btn-end" type="button" disabled>結束回合</button>
+    <button class="btn" id="btn-hint" type="button">提示</button>
+    <button class="btn" id="btn-undo" type="button">悔棋</button>
+    <button class="btn" id="btn-aux" type="button">▶ 電腦對打</button>
+  </div>
+  <div class="ctlrow">
+    <div class="seg playonly" id="seg-mode">
+      <button type="button" data-mode="play" class="on">對電腦</button>
+      <button type="button" data-mode="2p">同機雙人</button>
+      <button type="button" data-mode="online">線上對戰</button>
+    </div>
+    <span class="grouplabel playonly conly">電腦</span>
+    <div class="seg playonly conly" id="seg-diff">
+      <button type="button" data-diff="easy" class="on">簡單</button>
+      <button type="button" data-diff="normal">普通</button>
+      <button type="button" data-diff="hard">困難</button>
+    </div>
+    <span class="grouplabel playonly">輔助</span>
+    <button class="btn small on playonly" id="tgl-dots" type="button" aria-pressed="true">步點</button>
+    <button class="btn small on playonly" id="tgl-threat" type="button" aria-pressed="true">威脅</button>
+    <button class="btn small on playonly" id="tgl-hint" type="button" aria-pressed="true">提示輔助</button>
+    <button class="btn small on playonly twoonly" id="tgl-autoflip" type="button" aria-pressed="true">自動翻轉</button>
+    <button class="btn small playonly twoonly" id="tgl-handoff" type="button" aria-pressed="false">交接遮罩</button>
+    <button class="btn small" id="btn-flip" type="button">翻轉</button>
+    <button class="btn small" id="btn-rules" type="button">規則</button>
+    <button class="btn small playonly" id="btn-resign" type="button">認輸</button>
+    <button class="btn small playonly" id="btn-restart" type="button">重開</button>
+  </div>
+
+  <div id="online-panel" style="display:none;border:1px solid var(--line);border-radius:10px;padding:8px;margin:6px 0;font-size:13px">
+<div style="font-weight:700;margin-bottom:4px">🌐 線上對戰（房號邀請）</div>
+<div id="online-info">尚未進房間</div>
+<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
+<span style="display:inline-flex;gap:4px;align-items:center">建房執：
+<button class="btn small color-choice" type="button" data-choice="w" aria-pressed="false">⚪白</button>
+<button class="btn small primary color-choice" type="button" data-choice="random" aria-pressed="true">🎲隨機</button>
+<button class="btn small color-choice" type="button" data-choice="b" aria-pressed="false">⚫黑</button></span>
+<button class="btn primary" id="btn-create-room" type="button">建立房間</button>
+<input id="join-code" placeholder="4位房號" inputmode="numeric" pattern="[0-9]*" autocomplete="off" maxlength="6" style="width:90px;padding:6px;border-radius:8px;border:1px solid var(--line)">
+<button class="btn" id="btn-join-room" type="button">加入房間</button>
+<button class="btn" id="btn-copy-link" type="button">複製邀請連結</button>
+<button class="btn primary" id="online-draw" type="button" style="display:none">接受和棋</button>
+<button class="btn" id="online-draw-no" type="button">拒絕和棋</button>
+<button class="btn primary" id="online-rematch" type="button" style="display:none">接受再來一局（交換先後手）</button>
+</div>
+<div id="online-msg" style="margin-top:5px"></div>
+<div style="opacity:.75;margin-top:3px">秘密佈局只存在自己的私人節點，對方在執行揭曉前看不到步數與目標。</div>
+</div>
+<div id="savebar">
+    <button class="btn" id="btn-copy-log" type="button">📋 複製棋譜</button>
+    <button class="btn" id="btn-save" type="button">💾 下載存檔</button>
+    <button class="btn" id="btn-copy-code" type="button">複製存檔碼</button>
+    <button class="btn" id="btn-load" type="button">載入存檔</button>
+  </div>
+  <div id="loadpanel">
+    <div class="lt">載入存檔：選檔案，或貼上存檔碼</div>
+    <textarea id="load-text" placeholder="貼上 CHESS10: 開頭的存檔碼…" aria-label="存檔碼"></textarea>
+    <div class="lrow">
+      <button class="btn" id="btn-load-file" type="button">選擇存檔檔案</button>
+      <button class="btn primary" id="btn-load-paste" type="button">載入貼上的存檔碼</button>
+      <button class="btn" id="btn-load-close" type="button">關閉</button>
+    </div>
+    <input type="file" id="load-file" accept=".json,application/json,text/plain" hidden />
+  </div>
+
+  <div id="rulesline">10×10・每方 20 隻・吃掉國王獲勝。車／象滑行最多 4 格、后最多 5 格；<b>馬除了 L 跳，還可上下左右直走一格</b>；兵過半場變「精兵★」（八方向走一格），到對方底線才變后。指揮點上限 8、正常回合 +1；大攻勢（≥2 點）秘密排 2–5 步（首步免費，之後每步 1 點；存越久排越多，守方不知道幾步、打哪），守方盲選：免費反應一步先走、攻方再整套連續執行；或花點「大反擊」秘密排 1–4 步（<b>每步 1 點、首步不免費，上限比大攻勢少 1 步</b>），鎖定後<b>攻方先走攻1，再交替反1、攻2、反2…</b>（反擊步數較少時，空缺直接跳過，攻方剩下的步連續走完）。用 ◀ ▶ 可回顧每一步，棋譜可複製／存檔。<b>同機雙人</b>：下方切「同機雙人」，兩人輪流操作同一台裝置；秘密佈局確認後會全螢幕遮罩交給對方，步數與目標不公開，執行時才逐步揭曉。</div>
+  <div id="rules">
+    <p><b>棋子</b>：後排 10 隻＝馬 車 象 馬 后 王 馬 象 車 馬，前排 10 隻兵。無入堡、無吃過路兵。</p>
+    <p><b>限距</b>：車、象一次最多滑 4 格，后最多 5 格（直斜皆然），仍被棋子擋住。</p>
+    <p><b>馬（重要！）</b>：除了 L 跳，<b>還可上下左右直走一格</b>，也能這樣吃子。你的后若貼著對方馬的上下左右，就會被它橫移一格吃掉——威脅標記「!」有把這步算進去，看到后被標記要快逃或補保護。</p>
+    <p><b>兵 → 精兵★ → 后</b>：兵前進 1 格（起步可 2 格）、斜吃、也可斜走一格不吃子。推進到對方半場（白方到第 6 橫列、黑方到第 5 橫列）變成<b>精兵★</b>：像國王一樣八方向走／吃一格（可後退），有金色星星徽章。只有精兵（或兵）一路走到對方底線，才真正變成后。過半場不再直接變后，沒那麼恐怖了。</p>
+    <p><b>勝負</b>：吃掉對方國王直接獲勝。王被攻擊時會紅閃警告，要立刻救。</p>
+    <p><b>指揮點</b>：正常走一隻的回合結束 +1 點（上限 8），雙方皆然。大攻勢與大反擊的回合不集點。點數可以存：存得越久，一次能排的步越多——小攻勢便宜頻繁，大攻勢要先存點。注意兩邊價格不同：<b>大攻勢首步免費</b>（2 步耗 1 點、5 步耗 4 點），<b>大反擊每步都要錢、最多排 4 步</b>（1 步耗 1 點、2 步耗 2 點、4 步耗 4 點）——倉促應戰本來就比較貴，規模上限也比大攻勢的 5 步少 1 步，先存點主動進攻才划算。</p>
+    <p><b>秘密佈局大攻勢</b>：有 ≥2 點時可發動。先秘密排好 2–5 步（第一步免費，之後每步耗 1 點：2 步耗 1 點、3 步耗 2 點、4 步耗 3 點、5 步耗 4 點；同一隻最多動兩次，可以先吃保護者再吃目標）。守方只知道攻勢要來，<b>不知道排幾步、打哪</b>，必須在執行前盲選應對，整個攻勢都在同一回合內打完：</p>
+    <p>・<b>反應一步（免費）</b>：守方先盲猜走一步（節奏暫時反轉，守方在攻方回合先動），然後攻方排好的步<b>全部連續執行</b>，中間守方不能再插手回應。</p>
+    <p>・<b>大反擊（需 ≥1 點）</b>：守方也秘密排 1–4 步（<b>每步 1 點、首步不免費、上限 4 步</b>：1 步耗 1 點、3 步耗 3 點、4 步耗 4 點；同隻最多兩次）。雙方都不知道對方排幾步、打哪，鎖定後<b>攻方先行</b>交替對打：攻 1、反 1、攻 2、反 2……攻勢的第一擊是突襲，反應再快也擋不住第一下；之後才輪到反擊。某一邊步數較少時，那邊的空缺直接跳過，另一邊剩下的步連續走完（例如反擊只排 1 步：攻 1、反 1、攻 2、攻 3……）。看到對方某步揭曉也不能改計畫。反擊能打亂後續攻勢、甚至反吃攻方，但第一下必中、價格又貴、規模上限又比大攻勢少 1 步（存滿點的大攻勢排 5 步，反擊最多 4 步，攻方最後至少多走一步），排錯一樣會失效——它不再是比大攻勢更強的「大攻擊」。</p>
+    <p>排好的步執行時會<b>適應局勢</b>，不會動不動就失效：想吃的目標跑掉了，照樣走到原定格子（棋譜註明「目標已移動」）；車／象／后滑行被擋，會停在路徑上最遠能到的格子（註明「受阻，停在X」）。只有真的不可能（棋子已被吃掉、目標格被自己棋子佔住、路徑完全被擋）才跳過，而且一定會顯示失效原因。<b>防禦（反應一步或大反擊）就算守方的回合</b>：一次攻勢交換吃掉雙方各一回合，執行完輪到<b>攻方</b>正常回合，守方不會再多走一步（不然等於送一個免費回合）。另外佈局時可排「預定吃回」：目標格是自己棋子也能排（紫圈），若對方先吃掉它、執行時敵子站在那格，你的棋子就吃回來；對方沒吃、自己棋子還在，該步失效（不會吃自己人）。電腦也會集點發動大攻勢，你打它時它也可能大反擊。</p>
+    <p><b>看懂發生什麼</b>：每一步棋子都會滑動／跳躍過去（點棋盤可快轉），吃子會有消失效果，箭頭會停在上一步的路線。用 ◀ 上一步／下一步 ▶ 回顧整局（含大攻勢每一步），「回到最新」繼續下。</p>
+    <p><b>電腦（v8）</b>：會存指揮點等大攻勢（大攻勢排步上限 5 步、大反擊上限 4 步），會算交換（吃子後一串互吃誰虧，不再用后白吃被保護的兵）、護王（兵盾、保護者、被大攻勢吃穿的路線都會算）；盲反應／大反擊會先模擬對手大攻勢能不能吃王，優先救王（大反擊時攻1先落地，救王要靠反應一步先走）。簡單難度仍會失誤，但很少無償送后送王；普通往後搜尋 3 層＋吃子延伸。</p>
+    <p><b>困難難度</b>：普通走法用迭代加深搜尋（置換表＋走法排序＋吃子延伸，每步約思考 1 秒，目標 5–6 層），不亂走開局、不送子；排大攻勢／大反擊前會先模擬你可能的盲反應和大反擊交替執行——同一隻后排兩步又站在你射程內這種自殺佈局，它會避開。打它時你也要小心：它排的攻勢是算過你反應的。</p>
+    <p><b>存檔／複製</b>：「複製棋譜」把整局棋譜複製成文字，貼到對話裡就能覆盤；「下載存檔」存成檔案、「複製存檔碼」複製一串存檔碼，之後用「載入存檔」選檔案或貼上存檔碼就能接著下（在你的回合或對局結束時可存）。對局結束後也能悔棋回到上一回合。</p>
+    <p><b>同機雙人（雙人對戰）</b>：切到「同機雙人」後白方先行、兩人輪流下。棋盤預設<b>自動翻轉</b>到當前玩家那一邊（可關，關掉固定白方在下；手動「翻轉」也會關掉自動翻轉）；「交接遮罩」開啟時，每回合交接都會先遮畫面。秘密佈局是重點：攻方排完按「確認發動」→ 全螢幕遮罩「佈局完成，請交給對方」（棋譜只寫發動大攻勢、保密；<b>指揮點在整個攻勢結束後才扣</b>，對方從點數也猜不出排幾步）→ 守方接手選反應一步或大反擊，大反擊排完再遮罩一次，雙方一起看執行，攻1、反1、攻2、反2…逐步揭曉，未執行的步數與目標全程保密。佈局中也可按「遮蔽畫面」暫時遮住。雙人<b>悔棋要雙方同意</b>：一人按悔棋、對方再按一次「同意悔棋」才退回上一回合（佈局／執行中不能悔棋，不會退回秘密佈局）。「提和」交給對方決定接受或拒絕；認輸、重開都要按兩次確認。雙人提示輔助預設關閉（公平），步點／威脅可自行開關。雙人存檔含模式與輪到誰；<b>佈局中存檔，載入時會先進遮罩畫面</b>，交給佈局者才揭曉——但存檔碼本身含有已鎖定的佈局，攻勢結束前不要把存檔碼給對方看。</p>
+    <p><b>輔助</b>：步點＝選棋時顯示可走格；威脅＝你的棋子被攻擊時標紅「!」（含馬的直走一格、精兵八方向）；提示＝算一步不錯的走法並畫箭頭。</p>
+  </div>
+
+  <div id="logwrap">
+    <button id="loghead" type="button">
+      <span class="t">棋譜</span><span class="last" id="log-last">尚未開始</span><span class="chev" id="log-chev">展開 ▾</span>
+    </button>
+    <div id="log"></div>
+  </div>
+  </div><!-- /sidecol -->
+  </div><!-- /layout -->
+</main>
+<div id="cover" role="dialog" aria-modal="true" aria-labelledby="cover-title">
+  <div class="card">
+    <span class="cdot w" id="cover-dot"></span>
+    <div id="cover-title"></div>
+    <div id="cover-sub"></div>
+    <button class="btn primary" id="cover-primary" type="button"></button>
+    <button class="btn" id="cover-secondary" type="button"></button>
+  </div>
+</div>
+
+<script src="js/engine.js"></script>
+<script src="js/bot.js"></script>
+<script src="js/game.js"></script>
+<script src="js/spectator.js"></script>
+<script src="js/ui.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-database-compat.js"></script>
+<script src="js/online.js"></script>
+<script src="js/review.js"></script>
+</body>
+</html>

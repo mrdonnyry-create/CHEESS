@@ -1,0 +1,24 @@
+{
+  "rules": {
+    "rooms": {
+      "$room": {
+        "players": {
+          ".read": "auth != null",
+          ".write": "auth != null && (data.child('white').val() === auth.uid || data.child('black').val() === auth.uid)",
+          "white": { ".write": "auth != null && (!data.exists() || data.val() === auth.uid)" },
+          "black": { ".write": "auth != null && (!data.exists() || data.val() === auth.uid)" }
+        },
+        "public": {
+          ".read": "auth != null && (root.child('rooms').child($room).child('players/white').val() === auth.uid || root.child('rooms').child($room).child('players/black').val() === auth.uid || !root.child('rooms').child($room).child('players/black').exists())",
+          ".write": "auth != null && (root.child('rooms').child($room).child('players/white').val() === auth.uid || root.child('rooms').child($room).child('players/black').val() === auth.uid)"
+        },
+        "private": {
+          "$uid": {
+            ".read": "auth != null && auth.uid === $uid",
+            ".write": "auth != null && auth.uid === $uid"
+          }
+        }
+      }
+    }
+  }
+}

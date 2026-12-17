@@ -1,0 +1,229 @@
+/* style.css — 全站樣式（緊湊、手機優先、深淺色） */
+  :root{
+    --bg:#e9e7df; --panel:#f7f5ee; --panel2:#efece2; --text:#26281f; --muted:#6d7060;
+    --line:#d5d1c2; --accent:#b7791f; --accent-ink:#fff8ea; --teal:#177e70; --danger:#c0392b;
+    --sq-l:#ece0c4; --sq-d:#8a9a5b; --shadow:0 6px 22px rgba(60,55,30,.18);
+  }
+  @media (prefers-color-scheme: dark){
+    :root{
+      --bg:#171a16; --panel:#22261f; --panel2:#2a2f26; --text:#eceade; --muted:#a6a892;
+      --line:#3a4034; --accent:#d99a2b; --accent-ink:#221a08; --teal:#3cbfa9; --danger:#ff7a66;
+      --sq-l:#d9c9a3; --sq-d:#67784a; --shadow:0 6px 22px rgba(0,0,0,.45);
+    }
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;padding:0}
+  body{
+    background:var(--bg); color:var(--text);
+    font-family:"Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif;
+    font-size:13px; line-height:1.35;
+    padding-bottom:max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px));
+  }
+  main{max-width:620px;margin:0 auto;padding:6px 6px 10px}
+  button{font:inherit;color:inherit;background:none;border:none;cursor:pointer;padding:0}
+  button:disabled{opacity:.38;cursor:default}
+
+  #statusbar{
+    display:flex;align-items:center;gap:8px;background:var(--panel);border:1px solid var(--line);
+    border-radius:10px;padding:5px 10px;min-height:34px;box-shadow:var(--shadow);
+  }
+  #status{flex:1;font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #status.danger{color:var(--danger)}
+  #turninfo{font-size:11px;color:var(--muted);white-space:nowrap}
+
+  .prow{display:flex;align-items:center;gap:6px;padding:3px 4px;min-height:26px}
+  .pname{font-weight:700;font-size:12px;white-space:nowrap}
+  .pname .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:4px;vertical-align:-1px;border:1px solid var(--muted)}
+  .dot.w{background:#fff}.dot.b{background:#222}
+  .captured{flex:1;font-size:16px;line-height:1;letter-spacing:-3px;white-space:nowrap;overflow:hidden;min-height:16px}
+  .captured .cw{color:#f5f2e8;text-shadow:0 0 2px #333,0 1px 1px #333}
+  .captured .cb{color:#23231f;text-shadow:0 0 2px rgba(255,255,255,.35)}
+  .matdiff{font-size:11px;color:var(--muted);white-space:nowrap}
+  .points{font-size:11px;color:var(--muted);white-space:nowrap}
+  .points b{color:var(--accent);font-size:12px;letter-spacing:1px;font-weight:400}
+  .points .off{opacity:.25}
+
+  /* Board sizing: always a square that fits the column width and the
+     viewport height left after header/controls (floor 300px so a short
+     window scrolls a little instead of shrinking the board to nothing).
+     container-type makes cqw = 1% of the board width, so piece glyphs
+     scale with the actual board — never with vw or a fixed px size,
+     which used to overflow small (spectator/desktop) boards and push
+     the grid tracks out of the board, clipping files/ranks. */
+  #layout{display:block}
+  #boardwrap{position:relative;width:min(100%,600px,max(300px,calc(100dvh - 384px)));
+    aspect-ratio:1/1;margin:0 auto;container-type:inline-size}
+  /* inset 2px = inside the board border, so % coordinates land exactly
+     on grid squares (the grid lives in the border-box content area) */
+  #animlayer{position:absolute;inset:2px;pointer-events:none;z-index:6}
+  .anim-piece{position:absolute;width:10%;height:10%;display:flex;align-items:center;justify-content:center;will-change:transform}
+  .anim-piece .piece{font-size:7.6cqw}
+  .anim-ghost{position:absolute;width:10%;height:10%;display:flex;align-items:center;justify-content:center;will-change:transform,opacity}
+  .piece{position:relative}
+  .piece i{position:absolute;top:-.18em;right:-.42em;font-style:normal;font-size:.4em;color:#e8a812;
+    text-shadow:0 0 2px #4a3200,0 1px 1px rgba(0,0,0,.6);line-height:1}
+  .piece.elite{filter:drop-shadow(0 0 3px rgba(232,168,18,.85))}
+  .piece.hidden{visibility:hidden}
+  #reviewbar{display:flex;align-items:center;gap:5px;margin-top:5px}
+  #reviewbar .btn{flex:0 0 auto;padding:5px 10px;min-height:34px}
+  #review-info{flex:1;text-align:center;font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #review-info.reviewing{color:var(--accent);font-weight:700}
+  #counterbar{display:none;margin-top:5px;background:var(--panel);border:1px solid var(--danger);
+    border-radius:9px;padding:6px 8px;box-shadow:var(--shadow)}
+  #counterbar.show{display:block}
+  #counterbar .ctitle{font-size:12px;font-weight:800;color:var(--danger);margin-bottom:2px}
+  #counterbar .cdesc{font-size:11px;color:var(--muted);margin-bottom:5px;line-height:1.4}
+  #counterbar .crow{display:flex;gap:5px}
+  #counterbar .btn{min-height:40px}
+  #board{
+    display:grid;grid-template-columns:repeat(10,minmax(0,1fr));grid-template-rows:repeat(10,minmax(0,1fr));
+    width:100%;height:100%;border-radius:8px;overflow:hidden;box-shadow:var(--shadow);
+    border:2px solid #4c4433;touch-action:manipulation;user-select:none;-webkit-user-select:none;
+  }
+  /* minmax(0,1fr) + min-*:0: a square can never be stretched by its
+     glyph, so the 10x10 grid always stays inside the board bounds */
+  .sq{position:relative;display:flex;align-items:center;justify-content:center;padding:0;min-width:0;min-height:0;overflow:hidden;border:none;font:inherit;color:inherit;cursor:pointer}
+  .sq.l{background:var(--sq-l)} .sq.d{background:var(--sq-d)}
+  .sq .coord{position:absolute;left:2px;top:1px;font-size:max(7px,1.35cqw);line-height:1;opacity:.55;pointer-events:none;font-weight:600}
+  .sq.l .coord{color:#67784a}.sq.d .coord{color:#ece0c4}
+  /* 7.6cqw = 76% of one square at any board size; identical for the
+     animated overlay piece, so landing matches the resting piece */
+  .piece{font-size:28px;font-size:7.6cqw;line-height:1;pointer-events:none;transform:translateY(-1px)}
+  .piece.w{color:#fdfbf4;text-shadow:0 0 2px #222,0 1px 2px rgba(0,0,0,.75),-1px 0 1px rgba(0,0,0,.55),1px 0 1px rgba(0,0,0,.55)}
+  .piece.b{color:#1d1d1a;text-shadow:0 0 2px rgba(255,255,255,.25),0 1px 1px rgba(255,255,255,.35)}
+  .sq.last::before{content:"";position:absolute;inset:0;background:rgba(240,180,40,.45);pointer-events:none}
+  .sq.sel{box-shadow:inset 0 0 0 3px var(--accent);z-index:1}
+  .sq.hintfrom,.sq.hintto{box-shadow:inset 0 0 0 3px var(--teal);z-index:1}
+  .sq .movedot{position:absolute;width:30%;height:30%;border-radius:50%;background:rgba(30,40,20,.38);pointer-events:none;z-index:2}
+  .sq .capring{position:absolute;inset:3%;border-radius:50%;border:3px solid rgba(192,57,43,.75);pointer-events:none;z-index:2}
+  .sq .threat{position:absolute;right:1px;top:1px;width:13px;height:13px;border-radius:50%;background:var(--danger);color:#fff;
+    font-size:10px;font-weight:800;line-height:13px;text-align:center;pointer-events:none;z-index:3}
+  .sq .qnum{position:absolute;right:1px;bottom:1px;min-width:15px;height:15px;padding:0 3px;border-radius:8px;background:var(--teal);color:#fff;
+    font-size:10px;font-weight:800;line-height:15px;text-align:center;pointer-events:none;z-index:3}
+  .sq.kingdanger::before{content:"";position:absolute;inset:0;background:rgba(220,40,30,.55);pointer-events:none;animation:pulse 1s ease-in-out infinite}
+  @keyframes pulse{0%,100%{opacity:.45}50%{opacity:1}}
+  @media (prefers-reduced-motion:reduce){.sq.kingdanger::before{animation:none}}
+  #arrow{position:absolute;inset:2px;width:calc(100% - 4px);height:calc(100% - 4px);pointer-events:none;z-index:4}
+  .overlay{
+    position:absolute;inset:0;display:none;align-items:center;justify-content:center;z-index:5;
+    background:rgba(20,22,16,.45);border-radius:8px;
+  }
+  .overlay.show{display:flex}
+  .overlay .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 20px;text-align:center;box-shadow:var(--shadow)}
+  .overlay .big{font-size:20px;font-weight:800;margin-bottom:2px}
+  .overlay .sub{font-size:12px;color:var(--muted);margin-bottom:10px}
+  #again{background:var(--accent);color:var(--accent-ink);border-radius:8px;padding:8px 18px;font-weight:700;min-height:38px}
+  #promo .card{padding:10px 14px}
+  #promo .ptitle{font-size:13px;font-weight:700;margin-bottom:8px}
+  #promo .prow2{display:flex;gap:6px}
+  #promo button.pick{
+    width:52px;height:52px;border-radius:10px;border:1px solid var(--line);background:var(--panel2);
+    font-size:30px;line-height:1;color:#fdfbf4;text-shadow:0 0 2px #222,0 1px 2px rgba(0,0,0,.75);
+  }
+  #promo button.pick small{display:block;font-size:10px;color:var(--muted);text-shadow:none;margin-top:1px}
+  #promo-cancel{margin-top:8px;font-size:11.5px;color:var(--muted);padding:6px 10px;min-height:32px}
+
+  #queuebar{
+    display:none;margin-top:5px;background:var(--panel2);border:1px solid var(--teal);border-radius:9px;
+    padding:5px 9px;font-size:11.5px;line-height:1.45;
+  }
+  #queuebar.show{display:block}
+  #queuebar .qstep{display:inline-block;background:var(--panel);border:1px solid var(--line);border-radius:7px;
+    padding:1px 6px;margin:1px 2px 1px 0;font-weight:600;white-space:nowrap}
+  #queuebar .qstep.done{border-color:var(--teal);color:var(--teal)}
+  #queuebar .qstep.fail{border-color:var(--danger);color:var(--danger);text-decoration:line-through}
+  #queuebar .qstep.now{border-color:var(--accent);color:var(--accent)}
+
+  #specbar{display:none;margin-top:5px;background:var(--panel);border:1px solid var(--accent);
+    border-radius:9px;padding:5px 8px;box-shadow:var(--shadow)}
+  body.spec #specbar{display:block}
+  body.spec #ctl1,body.spec .playonly,body.spec #rulesline{display:none!important}
+  body.spec #boardwrap{width:min(100%,600px,max(300px,calc(100dvh - 404px)))}
+  #spec-head{display:flex;align-items:center;gap:6px;font-size:11.5px}
+  #spec-title{font-weight:800;white-space:nowrap}
+  #spec-progress{color:var(--muted);white-space:nowrap;flex:1;overflow:hidden;text-overflow:ellipsis}
+  #spec-comment{font-size:12.5px;font-weight:700;line-height:1.4;min-height:18px;margin:2px 0 4px}
+  #spec-comment.hot{color:var(--danger)}
+  #spec-comment.burst{color:var(--accent)}
+  .specrow{display:flex;gap:5px;flex-wrap:wrap;align-items:center}
+  .specrow .btn{min-height:34px;padding:5px 6px}
+  .specrow .seg button{min-height:34px;padding:5px 8px}
+  #spec-progressbar{height:4px;background:var(--panel2);border-radius:2px;overflow:hidden;margin:3px 0 1px}
+  #spec-progressfill{height:100%;width:0;background:var(--accent);transition:width .3s}
+
+  .ctlrow{display:flex;gap:5px;margin-top:6px;flex-wrap:wrap}
+  .btn{
+    flex:1;background:var(--panel);border:1px solid var(--line);border-radius:9px;
+    padding:6px 4px;font-size:12px;font-weight:600;min-height:38px;white-space:nowrap;
+  }
+  .btn:active:not(:disabled){transform:scale(.97)}
+  .btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+  .btn.active{background:var(--danger);border-color:var(--danger);color:#fff}
+  .btn.small{flex:0 1 auto;padding:6px 9px;font-size:11.5px;min-height:36px}
+  .btn.on{border-color:var(--teal);color:var(--teal);box-shadow:inset 0 0 0 1px var(--teal)}
+  .seg{display:flex;border:1px solid var(--line);border-radius:9px;overflow:hidden;background:var(--panel)}
+  .seg button{padding:6px 8px;font-size:11.5px;font-weight:600;min-height:36px;color:var(--muted)}
+  .seg button.on{background:var(--teal);color:#fff}
+  .grouplabel{font-size:11px;color:var(--muted);align-self:center;white-space:nowrap}
+
+  #rulesline{font-size:11px;color:var(--muted);margin-top:6px;padding:0 2px}
+  #rules{display:none;font-size:11.5px;color:var(--muted);background:var(--panel2);border:1px solid var(--line);
+    border-radius:9px;padding:7px 10px;margin-top:5px}
+  #rules.show{display:block}
+  #rules p{margin:3px 0}
+  #rules b{color:var(--text)}
+
+  #savebar{display:flex;gap:5px;margin-top:6px}
+  #savebar .btn{min-height:34px;font-size:11.5px}
+  #loadpanel{display:none;margin-top:5px;background:var(--panel);border:1px solid var(--teal);
+    border-radius:9px;padding:6px 8px}
+  #loadpanel.show{display:block}
+  #loadpanel .lt{font-size:11.5px;font-weight:700;margin-bottom:4px}
+  #load-text{width:100%;height:52px;font-size:11px;border:1px solid var(--line);
+    border-radius:7px;background:var(--panel2);color:var(--text);padding:5px;resize:vertical}
+  #loadpanel .lrow{display:flex;gap:5px;margin-top:5px}
+  #loadpanel .btn{min-height:34px;font-size:11.5px}
+  #go-undo{display:block;margin:7px auto 0;font-size:11.5px;color:var(--muted);
+    padding:5px 12px;min-height:32px}
+  #logwrap{margin-top:6px;background:var(--panel);border:1px solid var(--line);border-radius:9px}
+  #loghead{display:flex;align-items:center;gap:6px;padding:4px 10px;min-height:32px;width:100%;text-align:left}
+  #loghead .t{font-size:11.5px;font-weight:700}
+  #loghead .last{flex:1;font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #loghead .chev{font-size:11px;color:var(--muted)}
+  #log{max-height:76px;overflow-y:auto;padding:2px 10px 7px;font-size:11.5px;color:var(--muted);
+    display:none;grid-template-columns:1fr 1fr;gap:1px 14px}
+  #log.show{display:grid}
+  #log .burst{color:var(--accent);font-weight:700}
+  .twoonly{display:none!important}
+  body.two .twoonly{display:flex!important}
+  body.two button.twoonly{display:block!important}
+  body.two .conly{display:none!important}
+  /* pass-and-play secrecy cover: opaque, full-viewport, above everything */
+  #cover{position:fixed;inset:0;z-index:60;display:none;align-items:center;justify-content:center;
+    background:var(--bg);padding:20px;padding-bottom:max(20px,env(safe-area-inset-bottom,0px),var(--bottom-padding,0px))}
+  #cover.show{display:flex}
+  #cover .card{background:var(--panel);border:1px solid var(--line);border-radius:16px;
+    padding:26px 22px;text-align:center;box-shadow:var(--shadow);max-width:420px;width:100%}
+  #cover .cdot{display:inline-block;width:16px;height:16px;border-radius:50%;border:1.5px solid var(--muted);margin-bottom:8px}
+  #cover .cdot.w{background:#fff}#cover .cdot.b{background:#222}
+  #cover-title{font-size:21px;font-weight:800;margin-bottom:6px}
+  #cover-sub{font-size:12.5px;color:var(--muted);line-height:1.55;margin-bottom:16px}
+  #cover-primary{width:100%;min-height:48px;font-size:15px;border-radius:11px}
+  #cover-secondary{width:100%;min-height:42px;margin-top:8px;border-radius:11px;display:none}
+  #cover-secondary.show{display:block}
+
+  /* Desktop: board left, controls in a side column, so the board is
+     sized by viewport height (minus status bar + player rows) instead
+     of being squeezed by every control stacked underneath it. Same
+     size in play and spectator mode — entering 觀戰 no longer shrinks
+     or shifts the board. */
+  @media (min-width:900px){
+    main{max-width:1180px;padding:8px 10px 10px}
+    #layout{display:flex;gap:14px;align-items:flex-start}
+    #boardcol{flex:1 1 auto;min-width:0}
+    #sidecol{flex:0 0 360px;width:360px;max-height:calc(100dvh - 62px);
+      overflow-y:auto;padding:0 2px 6px;scrollbar-width:thin}
+    #boardwrap,body.spec #boardwrap{
+      width:min(100%,760px,calc(100dvh - 134px))}
+    #boardcol .prow{width:min(100%,760px,calc(100dvh - 134px));margin:0 auto}
+  }
