@@ -84,9 +84,16 @@ document.getElementById("boardwrap").addEventListener("click",function(ev){
 
 /* --- snapshot sync (public, no secrets) --- */
 function makeSnapshot(){
- return {board:S.board,points:S.points,capturedBy:S.capturedBy,turnNo:S.turnNo,
-  turnColor:S.turnColor,log:S.log,lastMove:S.lastMove,winner:S.winner,
-  winReason:S.winReason,draw:!!S.draw};
+ /* points are authoritative in the snapshot; logLen versions it so
+    a stale snapshot can never overwrite newer local state */
+ return {board:S.board,points:{w:S.points.w,b:S.points.b},
+  capturedBy:S.capturedBy,turnNo:S.turnNo,
+  turnColor:S.turnColor,log:S.log,logLen:S.log.length,lastMove:S.lastMove,
+  winner:S.winner,winReason:S.winReason,draw:!!S.draw};
+}
+function clampPoints(p){
+ return {w:Math.max(0,Math.min(RULES.pointCap,(p&&p.w)||0)),
+         b:Math.max(0,Math.min(RULES.pointCap,(p&&p.b)||0))};
 }
 /* RTDB strips nulls and empty arrays/objects: a fresh snapshot comes
    back with capturedBy/log/lastMove missing and board as a sparse
@@ -106,7 +113,7 @@ function loadSnapshot(snap){
  if(!snap||!snap.board)return;
  gameToken++;cancelAnim();
  S.board=normBoard(snap.board);
- S.points={w:(snap.points&&snap.points.w)||0,b:(snap.points&&snap.points.b)||0};
+ S.points=clampPoints(snap.points); /* snapshot points override local */
  var cap=snap.capturedBy||{};
  S.capturedBy={w:normArr(cap.w),b:normArr(cap.b)};
  S.turnNo=snap.turnNo||1;S.turnColor=snap.turnColor==="b"?"b":"w";
@@ -120,6 +127,7 @@ function loadSnapshot(snap){
  flipped=(O.my==="b");render();
 }
 function writeSnapshot(phaseKind){
+ clearTimeout(O.snapshotTimer);
  if(!O.roomRef)return;
  var upd={};upd["public/snapshot"]=cleanRTDB(makeSnapshot());
  if(phaseKind)upd["public/phase"]={kind:phaseKind,by:O.uid,ts:Date.now()};
@@ -132,6 +140,19 @@ function writeSnapshotSoon(phaseKind){
 function sendAction(a){
  a.uid=O.uid;a.ts=Date.now();
  roomPath("public/actions").push(cleanRTDB(a)).catch(function(e){omsg("送出失敗："+e.message,true);});
+}
+/* Self-heal from the public snapshot: if it is at least as new as
+   local state (log length) and we are not mid-planning/execution,
+   adopt its points verbatim. A snapshot ahead of local log means
+   missed actions — reload it wholesale. Stale snapshots ignored. */
+function adoptSnapshotPoints(snap){
+ if(!snap||!snap.points||!S)return;
+ if(S.phase!=="player"&&S.phase!=="over")return;
+ var snapLog=(typeof snap.logLen==="number")?snap.logLen:normArr(snap.log).length;
+ if(snapLog<S.log.length)return;
+ if(snapLog>S.log.length){loadSnapshot(snap);return;}
+ var p=clampPoints(snap.points);
+ if(p.w!==S.points.w||p.b!==S.points.b){S.points=p;render();}
 }
 
 /* --- intercept local commits --- */
@@ -149,7 +170,13 @@ commitPlayerMove=function(m,context,color){
   lockDefender("react",[entry]);return;
  }
  if(color!==O.my)return;
- sendAction({type:"move",color:color,m:{fr:m.fr,fc:m.fc,tr:m.tr,tc:m.tc}});
+ /* authoritative points: mover gains +1 at end of this normal move;
+    both clients adopt pointsAfter verbatim (idempotent replay) */
+ var pa=Math.min(RULES.pointCap,S.points[color]+1);
+ var pts={w:S.points.w,b:S.points.b};pts[color]=pa;
+ sendAction({type:"move",color:color,m:{fr:m.fr,fc:m.fc,tr:m.tr,tc:m.tc},
+   pointsAfter:pa,points:pts});
+ authoritativePoints={color:color,value:pa};
  _commit(m,context,color);
  writeSnapshotSoon("turn");
 };
@@ -209,14 +236,18 @@ function lockDefender(type,queue){
 var _finishBurst=finishBurst;
 finishBurst=function(){
  var attacker=S.burst?S.burst.attacker:null;
- _finishBurst();
- if(isOnline()&&attacker===O.my)writeSnapshotSoon("turn");
+ _finishBurst(); /* costs deducted here, no gain for the exchange */
+ /* attacker immediately publishes authoritative post-exchange
+    snapshot so the defender self-heals any residual drift */
+ if(isOnline()&&attacker===O.my)writeSnapshot("turn");
 };
 /* winner during execution: attacker publishes final snapshot */
 setInterval(function(){
  if(isOnline()&&O.roomRef&&S&&S.phase==="over"&&S.burst&&
     S.burst.attacker===O.my&&O.execId){
-  var id=O.execId;O.execId="";S.burst=null;writeSnapshot("over");
+  var id=O.execId;O.execId="";
+  if(S.burst.pointsAfter)S.points=clampPoints(S.burst.pointsAfter);
+  S.burst=null;writeSnapshot("over");
  }
 },1200);
 
@@ -244,11 +275,27 @@ function startExecution(phase){
  if(!S.burst||S.burst.id!==phase.id){
    S.burst={attacker:attacker,queue:normArr(phase.queue),results:[],counter:null,
      counterResults:[],seq:null,seqIdx:0,currentPrefix:null,
-     cost:burstCost(normArr(phase.queue).length),counterCost:0,id:phase.id};
- }else S.burst.queue=normArr(phase.queue);
+     cost:0,counterCost:0,id:phase.id};
+ }
  var b=S.burst;
+ b.queue=normArr(phase.queue);
+ /* ROOT CAUSE of the points desync: the defender's placeholder
+    burst (created at burstDeclared, cost 0 for secrecy) kept
+    cost 0 here, so finishBurst deducted nothing on the defender's
+    device while the attacker deducted the real burst cost.
+    Always recompute both costs from the revealed queues. */
+ b.cost=burstCost(b.queue.length);
  b.counter=normArr(phase.defQueue);b.defType=phase.defType;
  b.counterCost=(phase.defType==="counter")?counterCost(b.counter.length):0;
+ /* authoritative post-exchange points (each side computed its own
+    from its pre-exchange points; carried in the execute phase) */
+ if(phase.pointsAfter)b.pointsAfter=clampPoints(phase.pointsAfter);
+ else{
+   var pa={w:S.points.w,b:S.points.b};
+   pa[attacker]=Math.max(0,pa[attacker]-b.cost);
+   pa[defender]=Math.max(0,pa[defender]-b.counterCost);
+   b.pointsAfter=pa;
+ }
  if(phase.defType==="counter"&&!S.log.some(function(e){
    return e.text.indexOf("大反擊")>=0&&e.turn===S.turnNo;}))
    logLine((defender==="w"?"白":"黑")+" 大反擊！（秘密佈局，步數保密）",true);
@@ -286,8 +333,12 @@ function onPhase(phase){
   roomPath("private/"+O.uid).once("value").then(function(snap){
     var priv=snap.val();
     if(!priv||priv.burstId!==phase.id){omsg("找不到自己的佈局，請重新整理",true);return;}
+    var q=normArr(priv.queue);
+    /* attacker is authoritative for its own post-cost points */
     return roomPath("public/phase").set({kind:"reveal",attacker:O.my,
-      id:phase.id,queue:cleanRTDB(normArr(priv.queue)),by:O.uid,ts:Date.now()});
+      id:phase.id,queue:cleanRTDB(q),
+      pointsAfterAttacker:Math.max(0,S.points[O.my]-burstCost(q.length)),
+      by:O.uid,ts:Date.now()});
   }).catch(function(e){omsg("揭曉失敗："+e.message,true);});
   return;
  }
@@ -296,8 +347,17 @@ function onPhase(phase){
   roomPath("private/"+O.uid).once("value").then(function(snap){
     var priv=snap.val();
     if(!priv||priv.burstId!==phase.id){omsg("找不到自己的應對佈局",true);return;}
+    var dq=normArr(priv.queue);
+    var defCost=(priv.defType==="counter")?counterCost(dq.length):0;
+    var ptsAfter={w:S.points.w,b:S.points.b};
+    ptsAfter[phase.attacker]=(typeof phase.pointsAfterAttacker==="number")
+      ?phase.pointsAfterAttacker
+      :Math.max(0,S.points[phase.attacker]-burstCost(normArr(phase.queue).length));
+    /* defender is authoritative for its own post-cost points */
+    ptsAfter[O.my]=Math.max(0,S.points[O.my]-defCost);
     var exec={kind:"execute",attacker:phase.attacker,id:phase.id,
-      queue:cleanRTDB(normArr(phase.queue)),defType:priv.defType,defQueue:cleanRTDB(normArr(priv.queue)),
+      queue:cleanRTDB(normArr(phase.queue)),defType:priv.defType,
+      defQueue:cleanRTDB(dq),pointsAfter:ptsAfter,
       by:O.uid,ts:Date.now()};
     return roomPath("public/phase").set(exec).then(function(){startExecution(exec);});
   }).catch(function(e){omsg("執行同步失敗："+e.message,true);});
@@ -310,10 +370,15 @@ function applyRemoteAction(a){
  if(!a||a.uid===O.uid)return;
  if(a.type==="burstDeclared"){
    onPhase({kind:"burstDeclared",attacker:a.attacker,id:a.id,by:a.uid});return;}
- if(a.type==="move"){_commit(a.m,"normal",a.color);return;}
+ if(a.type==="move"){
+   if(a.points)S.points[opp(a.color)]=clampPoints(a.points)[opp(a.color)];
+   if(typeof a.pointsAfter==="number")
+     authoritativePoints={color:a.color,value:a.pointsAfter};
+   _commit(a.m,"normal",a.color);return;}
  if(a.type==="skip"){
    logLine((a.color==="w"?"白":"黑")+" 無棋可走，跳過",false);
-   S.points[a.color]=Math.min(RULES.pointCap,S.points[a.color]+1);
+   if(a.points)S.points=clampPoints(a.points);
+   else S.points[a.color]=Math.min(RULES.pointCap,S.points[a.color]+1);
    if(a.color==="b")S.turnNo++;
    S.turnColor=opp(a.color);S.phase="player";render();return;}
  if(a.type==="resign"){
@@ -360,9 +425,11 @@ captureBtn("btn-aux",function(){
 captureBtn("btn-end",function(){
  if(isPlanning()){undoPlanStep();return;}
  if(myInput()&&S.phase==="player"&&!genMoves(S.board,O.my,null).length){
-   sendAction({type:"skip",color:O.my});
+   var pa=Math.min(RULES.pointCap,S.points[O.my]+1);
+   var pts={w:S.points.w,b:S.points.b};pts[O.my]=pa;
+   sendAction({type:"skip",color:O.my,pointsAfter:pa,points:pts});
    logLine((O.my==="w"?"白":"黑")+" 無棋可走，跳過",false);
-   S.points[O.my]=Math.min(RULES.pointCap,S.points[O.my]+1);
+   S.points[O.my]=pa;
    if(O.my==="b")S.turnNo++;
    S.turnColor=opp(O.my);S.phase="player";writeSnapshotSoon("turn");render();}});
 captureBtn("btn-burst",function(){
@@ -481,6 +548,9 @@ function joinRoom(code,color,created){
      applyRemoteAction(s2.val());});
  });
  roomPath("public/phase").on("value",function(snap){onPhase(snap.val());});
+ /* authoritative snapshot self-heal (points / missed actions) */
+ roomPath("public/snapshot").on("value",function(snap){
+   adoptSnapshotPoints(snap.val());});
  updateOnlinePanel();
  omsg(created?("房間已建立，你執"+(color==="w"?"白":"黑")+"，等待對手加入。把連結或房號傳給朋友")
    :("已加入房間，你執"+(color==="w"?"白":"黑")));

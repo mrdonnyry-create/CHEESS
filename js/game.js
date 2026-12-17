@@ -18,6 +18,10 @@ var burstBanner=null;
 var gameHistory=[], reviewIdx=null;        /* review: null = latest position */
 var anim=null;                         /* running piece animation (input locked) */
 var lastEventMsg=null;                 /* what just happened, shown on your turn */
+/* Online authoritative points: {color,value} carried by the move
+   action; the normal-move callback adopts it verbatim instead of
+   recomputing +1, so both clients land on identical points. */
+var authoritativePoints=null;
 
 function newState(){
   return {
@@ -324,8 +328,12 @@ function commitPlayerMove(m,context,color){
   }
   /* normal single move */
   doMove(color,m,null,function(){
-    if(S.phase==="over"){render();return;}
-    S.points[color]=Math.min(RULES.pointCap,S.points[color]+1);
+    if(S.phase==="over"){authoritativePoints=null;render();return;}
+    /* +1 gain happens at the END of a normal move (animation done).
+       Online, the action carries the authoritative post-gain value. */
+    if(authoritativePoints&&authoritativePoints.color===color){
+      S.points[color]=authoritativePoints.value;authoritativePoints=null;
+    }else S.points[color]=Math.min(RULES.pointCap,S.points[color]+1);
     if(is2p()){
       if(color==="b")S.turnNo++;
       S.turnColor=opp(color);
@@ -633,7 +641,11 @@ function computerLiveDefenderMove(kind){
 }
 function finishBurst(){
   var attacker=S.burst?S.burst.attacker:"w";
-  if(S.burst){
+  if(S.burst&&S.burst.pointsAfter){
+    /* online: authoritative post-exchange points from the execute
+       phase, adopted verbatim (no local recomputation) */
+    S.points={w:S.burst.pointsAfter.w,b:S.burst.pointsAfter.b};
+  }else if(S.burst){
     S.points[attacker]=Math.max(0,S.points[attacker]-S.burst.cost);
     S.points[opp(attacker)]=Math.max(0,S.points[opp(attacker)]-S.burst.counterCost);
   }
