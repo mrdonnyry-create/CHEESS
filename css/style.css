@@ -12,14 +12,14 @@
     }
   }
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-  html,body{margin:0;padding:0}
+  html,body{margin:0;padding:0;overflow-x:hidden}
   body{
     background:var(--bg); color:var(--text);
     font-family:"Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif;
     font-size:13px; line-height:1.35;
     padding-bottom:max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px));
   }
-  main{max-width:620px;margin:0 auto;padding:6px 6px 10px}
+  main{max-width:760px;margin:0 auto;padding:4px 4px 10px}
   button{font:inherit;color:inherit;background:none;border:none;cursor:pointer;padding:0}
   button:disabled{opacity:.38;cursor:default}
 
@@ -43,15 +43,13 @@
   .points b{color:var(--accent);font-size:12px;letter-spacing:1px;font-weight:400}
   .points .off{opacity:.25}
 
-  /* Board sizing: always a square that fits the column width and the
-     viewport height left after header/controls (floor 300px so a short
-     window scrolls a little instead of shrinking the board to nothing).
-     container-type makes cqw = 1% of the board width, so piece glyphs
-     scale with the actual board — never with vw or a fixed px size,
-     which used to overflow small (spectator/desktop) boards and push
-     the grid tracks out of the board, clipping files/ranks. */
+  /* Board sizing: WIDTH FIRST. 10x10 needs every pixel, so on phones
+     the board is nearly the full viewport width (4px page padding per
+     side) and controls below simply scroll — never shrink the board
+     to fit viewport height. container-type makes cqw = 1% of board
+     width, so piece glyphs scale with the actual board. */
   #layout{display:block}
-  #boardwrap{position:relative;width:min(100%,600px,max(300px,calc(100dvh - 384px)));
+  #boardwrap{position:relative;width:100%;
     aspect-ratio:1/1;margin:0 auto;container-type:inline-size}
   /* inset 2px = inside the board border, so % coordinates land exactly
      on grid squares (the grid lives in the border-box content area) */
@@ -84,7 +82,7 @@
      glyph, so the 10x10 grid always stays inside the board bounds */
   .sq{position:relative;display:flex;align-items:center;justify-content:center;padding:0;min-width:0;min-height:0;overflow:hidden;border:none;font:inherit;color:inherit;cursor:pointer}
   .sq.l{background:var(--sq-l)} .sq.d{background:var(--sq-d)}
-  .sq .coord{position:absolute;left:2px;top:1px;font-size:max(7px,1.35cqw);line-height:1;opacity:.55;pointer-events:none;font-weight:600}
+  .sq .coord{position:absolute;left:2px;top:1px;font-size:max(8px,1.5cqw);line-height:1;opacity:.55;pointer-events:none;font-weight:600}
   .sq.l .coord{color:#67784a}.sq.d .coord{color:#ece0c4}
   /* 7.6cqw = 76% of one square at any board size; identical for the
      animated overlay piece, so landing matches the resting piece */
@@ -138,7 +136,7 @@
     border-radius:9px;padding:5px 8px;box-shadow:var(--shadow)}
   body.spec #specbar{display:block}
   body.spec #ctl1,body.spec .playonly,body.spec #rulesline{display:none!important}
-  body.spec #boardwrap{width:min(100%,600px,max(300px,calc(100dvh - 404px)))}
+  body.spec #boardwrap{width:100%}
   #spec-head{display:flex;align-items:center;gap:6px;font-size:11.5px}
   #spec-title{font-weight:800;white-space:nowrap}
   #spec-progress{color:var(--muted);white-space:nowrap;flex:1;overflow:hidden;text-overflow:ellipsis}
@@ -221,12 +219,12 @@
      size in play and spectator mode — entering 觀戰 no longer shrinks
      or shifts the board. */
   @media (min-width:900px){
-    main{max-width:1180px;padding:8px 10px 10px}
-    #layout{display:flex;gap:14px;align-items:flex-start}
+    main{max-width:1440px;padding:6px 6px 10px}
+    #layout{display:flex;gap:10px;align-items:flex-start}
     #boardcol{flex:1 1 auto;min-width:0}
-    #sidecol{flex:0 0 360px;width:360px;max-height:calc(100dvh - 62px);
+    #sidecol{flex:0 0 330px;width:330px;max-height:calc(100dvh - 54px);
       overflow-y:auto;padding:0 2px 6px;scrollbar-width:thin}
     #boardwrap,body.spec #boardwrap{
-      width:min(100%,760px,calc(100dvh - 134px))}
-    #boardcol .prow{width:min(100%,760px,calc(100dvh - 134px));margin:0 auto}
+      width:min(100%,calc(100dvh - 118px))}
+    #boardcol .prow{width:min(100%,calc(100dvh - 118px));margin:0 auto}
   }
