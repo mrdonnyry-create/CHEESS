@@ -503,6 +503,10 @@ function updateOnlinePanel(){
  var info=$("online-info");if(!info)return;
  /* in a room: hide create/join controls, keep one compact line */
  var inRoom=!!O.code;
+ var panel=$("online-panel");
+ if(panel)panel.classList.toggle("inroom",inRoom);
+ var title=panel?panel.querySelector("div"):null;
+ if(title)title.style.display=inRoom?"none":"";
  ["btn-create-room","join-code","btn-join-room"].forEach(function(id){
    var e=$(id);if(e)e.style.display=inRoom?"none":"";});
  Array.prototype.forEach.call(document.querySelectorAll(".color-choice"),
@@ -510,15 +514,21 @@ function updateOnlinePanel(){
  var note=document.querySelector("#online-panel > div:last-child");
  if(note)note.style.display=inRoom?"none":"";
  if(!O.code){info.textContent="尚未進房間";
+   $("btn-copy-link").style.display="none";
    $("online-draw").style.display="none";
    $("online-draw-no").style.display="none";
    $("online-rematch").style.display="none";return;}
  var oppUid=O.my==="w"?O.players.b:O.players.w;
  var oppState=!oppUid?"等朋友加入…":
    (O.presence[oppUid]?"對方在線":"對方離線（等他回來）");
- info.innerHTML="房號 <b>"+O.code+"</b>・你執<b>"+(O.my==="w"?"白":"黑")+"</b>・"+oppState+
+ info.innerHTML="🌐 房號 <b>"+O.code+"</b>・你執<b>"+(O.my==="w"?"白":"黑")+"</b>・"+oppState+
   (oppUid?"":'<br><span style="word-break:break-all">'+location.origin+location.pathname+
   "?room="+O.code+"</span>");
+ /* copy invite only while waiting; once playing, one compact line */
+ $("btn-copy-link").style.display=oppUid?"none":"";
+ var msgEl=$("online-msg");
+ if(msgEl&&oppUid&&/等待對手加入|已加入房間|房間已建立/.test(msgEl.textContent))
+   msgEl.textContent="";
  $("online-draw").style.display=O.drawFrom?"inline-block":"none";
  $("online-draw-no").style.display=O.drawFrom?"inline-block":"none";
  $("online-rematch").style.display=O.rematchFrom?"inline-block":"none";

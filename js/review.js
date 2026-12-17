@@ -27,7 +27,20 @@ function $(id){return document.getElementById(id);}
  ".btn.primary{box-shadow:0 2px 8px rgba(183,121,31,.35)}",
  "#logwrap{border-radius:12px;overflow:hidden}",
  "body[data-screen=\"online\"] #reviewbar{display:flex!important}",
- "body[data-screen=\"online\"] #btn-flip{display:inline-block!important}",
+ /* live battle: no analysis panels. Eval bar / move list / copy
+    notation only appear post-game after tapping 復盤 (body.review-open),
+    or in spectator mode. Prev/next/flip stay as one compact row. */
+ "body:not(.review-open):not([data-screen=\"spec\"]) #evalwrap,"+
+ "body:not(.review-open):not([data-screen=\"spec\"]) #logwrap,"+
+ "body:not(.review-open):not([data-screen=\"spec\"]) #btn-copy-log,"+
+ "body.live-battle #review-banner,body.live-battle #rulesline,"+
+ "body.live-battle #seg-mode,body.live-battle #btn-flip,"+
+ "body[data-screen=\"online\"]:not(.review-open) #savebar,"+
+ "body:not(.review-open):not([data-screen=\"spec\"]) #btn-review-first,"+
+ "body:not(.review-open):not([data-screen=\"spec\"]) #btn-review-play,"+
+ "body:not(.review-open):not([data-screen=\"spec\"]) #btn-review-last"+
+ "{display:none!important}",
+ "html,body,main{overflow-anchor:none}",
  "/* --- review controls (chess.com style) --- */",
  "#reviewbar{gap:4px}",
  "#reviewbar .rbtn{flex:0 0 auto;min-width:38px;min-height:36px;padding:4px 6px;font-size:14px;font-weight:800}",
@@ -92,13 +105,18 @@ function $(id){return document.getElementById(id);}
  var lh=$("loghead");if(lh){lh.querySelector(".t").textContent="📖 復盤・棋譜";
   var ch=$("log-chev");if(ch)ch.textContent="點棋步跳局面";}
 
- /* big review button on result card */
+ /* full review panel opens only post-game via this button */
+ var reviewOpen=false;
  var goReview=document.createElement("button");goReview.id="go-review";goReview.type="button";
  goReview.textContent="📖 復盤這一局";
  var card=document.querySelector("#gameover .card");
  if(card)card.appendChild(goReview);
- goReview.addEventListener("click",function(){stopPlay();setReview(0);
-  var el=$("logwrap");if(el&&el.scrollIntoView)el.scrollIntoView({block:"nearest"});});
+ goReview.addEventListener("click",function(){stopPlay();reviewOpen=true;setReview(0);render();});
+ /* tapping a button must not focus-scroll the page on mobile */
+ document.addEventListener("click",function(ev){
+  var b=ev.target&&ev.target.closest?ev.target.closest("button"):null;
+  if(b&&b.blur)b.blur();
+ });
 
  /* ---- eval: bot heuristic + points, sigmoid to win% ---- */
  function evalPct(src){
@@ -109,10 +127,10 @@ function $(id){return document.getElementById(id);}
   return Math.round(100/(1+Math.exp(-score/350)));
  }
  function evalAllowed(){
-  if(S.phase==="over"||mode==="spec")return true;
-  if(mode==="online"||mode==="2p")return false; /* live human game: no assist */
-  return true; /* vs computer */
+  /* analysis only in spectator, or post-game review the player opened */
+  return mode==="spec"||(S.phase==="over"&&reviewOpen);
  }
+ function analysisVisible(){return evalAllowed();}
 
  /* ---- move list grouping ---- */
  function classify(t){
@@ -172,15 +190,26 @@ function $(id){return document.getElementById(id);}
 
  var lastCur=-1,lastLen=-1;
  function renderReview(){
+  var live=mode!=="spec"&&S.phase!=="over";
+  if(live)reviewOpen=false; /* new game / undo from over: close panel */
+  document.body.classList.toggle("live-battle",live);
+  document.body.classList.toggle("review-open",reviewOpen&&S.phase==="over");
   var cur=reviewIdx!==null?reviewIdx:gameHistory.length-1;
   var logEl=$("log");
-  if(cur!==lastCur||gameHistory.length!==lastLen){
+  /* during live battle the move list is hidden: don't rebuild it and
+     NEVER scrollIntoView it — that yanked the whole page down to the
+     analysis panel after every move */
+  if(analysisVisible()&&(cur!==lastCur||gameHistory.length!==lastLen)){
    logEl.innerHTML=buildList();
    var curEl=logEl.querySelector(".cur");
-   if(curEl&&curEl.scrollIntoView)curEl.scrollIntoView({block:"nearest"});
+   if(curEl){ /* scroll only inside the list container, not the page */
+    logEl.scrollTop+=curEl.getBoundingClientRect().top-
+     logEl.getBoundingClientRect().top-logEl.clientHeight/2;
+   }
    lastCur=cur;lastLen=gameHistory.length;
   }
-  banner.className=reviewIdx!==null?"show":"";
+  if(!analysisVisible()){lastCur=-1;lastLen=-1;}
+  banner.className=(reviewIdx!==null&&analysisVisible())?"show":"";
   $("btn-review-first").disabled=cur<=0||!!anim;
   $("btn-review-last").disabled=reviewIdx===null||!!anim;
   $("btn-review-play").disabled=gameHistory.length<=1||!!anim;
@@ -192,10 +221,6 @@ function $(id){return document.getElementById(id);}
    var pct=evalPct(src);
    $("evalfill").style.width=pct+"%";
    $("evalpct").textContent=pct>=50?("白 "+pct+"%"):("黑 "+(100-pct)+"%");
-  }else if(gameHistory.length>1&&(mode==="online"||mode==="2p")&&S.phase!=="over"){
-   ew.className="show";
-   $("evalfill").style.width="50%";
-   $("evalpct").textContent="終局後顯示";
   }else ew.className="";
  }
  var _render=render;

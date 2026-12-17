@@ -413,14 +413,12 @@ function render(){
   document.getElementById("btn-copy-code").disabled=!saveOk;
   document.getElementById("btn-load").disabled=!!anim;
 
-  var logEl=document.getElementById("log");
-  logEl.innerHTML=S.log.map(function(e){
-    var t=escHtml(e.text);
-    return "<div>"+e.turn+". "+(e.burst?'<span class="burst">'+t+"</span>":t)+"</div>";
-  }).join("");
-  logEl.scrollTop=logEl.scrollHeight;
-  document.getElementById("log-last").textContent=
-    S.log.length?("最近："+S.log[S.log.length-1].text):"尚未開始";
+  /* move list is post-game review only; during live battle don't
+     rebuild/scroll it (review.js owns the list when it's visible) */
+  if(mode==="spec"||S.phase==="over"){
+    document.getElementById("log-last").textContent=
+      S.log.length?("最近："+S.log[S.log.length-1].text):"尚未開始";
+  }
 }
 
 /* ---------- interaction ---------- */
@@ -1004,7 +1002,7 @@ function copyText(text,btn,okText){
     ta.value=text;
     ta.style.position="fixed";ta.style.opacity="0";
     document.body.appendChild(ta);
-    ta.focus();ta.select();
+    ta.focus({preventScroll:true});ta.select();
     var ok=false;
     try{ok=document.execCommand("copy");}catch(e){ok=false;}
     document.body.removeChild(ta);
@@ -1014,7 +1012,7 @@ function copyText(text,btn,okText){
       var panel=document.getElementById("loadpanel");
       panel.className="show";
       var lt=document.getElementById("load-text");
-      lt.value=text;lt.focus();lt.select();
+      lt.value=text;lt.focus({preventScroll:true});lt.select();
       flashBtn(btn,"請手動複製↓");
     }
   }
