@@ -35,9 +35,10 @@
   .pname{font-weight:700;font-size:12px;white-space:nowrap}
   .pname .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:4px;vertical-align:-1px;border:1px solid var(--muted)}
   .dot.w{background:#fff}.dot.b{background:#222}
-  .captured{flex:1;font-size:16px;line-height:1;letter-spacing:-3px;white-space:nowrap;overflow:hidden;min-height:16px}
-  .captured .cw{color:#f5f2e8;text-shadow:0 0 2px #333,0 1px 1px #333}
-  .captured .cb{color:#23231f;text-shadow:0 0 2px rgba(255,255,255,.35)}
+  .captured{flex:1;line-height:1;white-space:nowrap;overflow:hidden;min-height:16px}
+  .captured .cappiece{display:inline-block;width:17px;height:17px;margin-left:-5px;vertical-align:-3px}
+  .captured .cappiece:first-child{margin-left:0}
+  .captured .cappiece svg{width:100%;height:100%;display:block}
   .matdiff{font-size:11px;color:var(--muted);white-space:nowrap}
   .points{font-size:11px;color:var(--muted);white-space:nowrap}
   .points b{color:var(--accent);font-size:12px;letter-spacing:1px;font-weight:400}
@@ -55,11 +56,10 @@
      on grid squares (the grid lives in the border-box content area) */
   #animlayer{position:absolute;inset:2px;pointer-events:none;z-index:6}
   .anim-piece{position:absolute;width:10%;height:10%;display:flex;align-items:center;justify-content:center;will-change:transform}
-  .anim-piece .piece{font-size:7.6cqw}
+  .anim-piece .piece svg,.anim-ghost .piece svg{width:7.6cqw;height:7.6cqw}
   .anim-ghost{position:absolute;width:10%;height:10%;display:flex;align-items:center;justify-content:center;will-change:transform,opacity}
-  .piece{position:relative}
-  .piece i{position:absolute;top:-.18em;right:-.42em;font-style:normal;font-size:.4em;color:#e8a812;
-    text-shadow:0 0 2px #4a3200,0 1px 1px rgba(0,0,0,.6);line-height:1}
+  .piece{position:relative;line-height:0}
+  .piece svg{display:block}
   .piece.elite{filter:drop-shadow(0 0 3px rgba(232,168,18,.85))}
   .piece.hidden{visibility:hidden}
   #reviewbar{display:flex;align-items:center;gap:5px;margin-top:5px}
@@ -86,9 +86,11 @@
   .sq.l .coord{color:#67784a}.sq.d .coord{color:#ece0c4}
   /* 7.6cqw = 76% of one square at any board size; identical for the
      animated overlay piece, so landing matches the resting piece */
-  .piece{font-size:28px;font-size:7.6cqw;line-height:1;pointer-events:none;transform:translateY(-1px)}
-  .piece.w{color:#fdfbf4;text-shadow:0 0 2px #222,0 1px 2px rgba(0,0,0,.75),-1px 0 1px rgba(0,0,0,.55),1px 0 1px rgba(0,0,0,.55)}
-  .piece.b{color:#1d1d1a;text-shadow:0 0 2px rgba(255,255,255,.25),0 1px 1px rgba(255,255,255,.35)}
+  /* SVG pieces (iOS glyph color bug): fill/stroke set inline in
+     pieceSvg(), size scales with board via cqw */
+  .piece{pointer-events:none}
+  .piece svg{width:28px;height:28px;width:7.6cqw;height:7.6cqw;
+    filter:drop-shadow(0 1px 1px rgba(0,0,0,.45))}
   .sq.last::before{content:"";position:absolute;inset:0;background:rgba(240,180,40,.45);pointer-events:none}
   .sq.sel{box-shadow:inset 0 0 0 3px var(--accent);z-index:1}
   .sq.hintfrom,.sq.hintto{box-shadow:inset 0 0 0 3px var(--teal);z-index:1}

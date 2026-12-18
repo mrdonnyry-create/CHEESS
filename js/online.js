@@ -14,7 +14,21 @@ var FB_CONFIG={apiKey:"AIzaSyB__jzAKwWzBiJsKXsQ75Xtcc1R4ZF4h6E",
  appId:"1:595464074968:web:7c962fcedcc993310189ad"};
 var O={uid:null,code:null,my:null,roomRef:null,players:{},presence:{},
  gameId:0,handledPhase:"",execId:"",started:false,drawFrom:null,rematchFrom:null,
- snapshotTimer:null,colorChoice:"random"};
+ rematchSent:false,snapshotTimer:null,colorChoice:"random"};
+/* Remember last room+color locally: if anonymous-auth uid changes
+   (iOS Safari storage eviction / private mode), rejoining the same
+   code can reclaim our old slot while it is offline instead of
+   hitting "房間已滿" and landing on a fresh board. */
+function rememberRoom(){
+ try{localStorage.setItem("cheess-room",
+   JSON.stringify({code:O.code,color:O.my}));}catch(e){}
+}
+function recalledRoom(){
+ try{return JSON.parse(localStorage.getItem("cheess-room")||"null");}
+ catch(e){return null;}
+}
+function forgetRoom(){try{localStorage.removeItem("cheess-room");}catch(e){}}
+function clearJoinInput(){var e=$("join-code");if(e)e.value="";}
 function isOnline(){return mode==="online";}
 function $(id){return document.getElementById(id);}
 function omsg(t,err){var e=$("online-msg");if(e){e.textContent=t;e.style.color=err?"#c0392b":"";}}
@@ -52,7 +66,7 @@ switchMode=function(m){
   if(mode==="online")return;
   if(spec&&spec.timer)clearTimeout(spec.timer);
   spec=null;_rng=Math.random;document.body.classList.remove("spec");
-  mode="online";startGame();
+  mode="online";startGame();clearJoinInput();
   $("online-panel").style.display="block";
   transientMsg="線上對戰：建立房間把連結傳給朋友，或輸入房號加入";
   render();initFirebase();return;
@@ -65,6 +79,8 @@ function leaveRoom(){
  if(O.roomRef&&O.uid){try{roomPath("public/presence/"+O.uid).remove();}catch(e){}}
  if(O.roomRef)O.roomRef.off();
  O.code=null;O.my=null;O.roomRef=null;O.handledPhase="";O.execId="";
+ O.drawFrom=null;O.rematchFrom=null;O.rematchSent=false;O.gameId=0;
+ forgetRoom();clearJoinInput();
  updateOnlinePanel();
 }
 
@@ -77,19 +93,58 @@ function myInput(){
  return S.phase==="player"&&S.turnColor===O.my;
 }
 document.getElementById("boardwrap").addEventListener("click",function(ev){
+ /* Only gate square clicks. The game-over overlay lives inside
+    #boardwrap: gating every click in capture phase swallowed the
+    result-modal buttons （再來一局/復盤） because post-game myInput()
+    is false — that was the dead-buttons bug. */
+ if(ev.target&&ev.target.closest&&
+    ev.target.closest(".overlay,button:not(.sq)"))return;
  if(isOnline()&&!myInput()&&!anim){ev.stopPropagation();ev.preventDefault();
   transientMsg=!O.code?"先建立或加入房間":(!(O.players.w&&O.players.b)?"等朋友加入房間…":"等對方下棋…");
   render();}
 },true);
 
 /* --- snapshot sync (public, no secrets) --- */
-function makeSnapshot(){
+/* Review history travels in the snapshot (board as a 100-char
+   string: '.' empty, else type letter, uppercase = white) so a
+   refresh/reconnect restores the full game incl. post-game review,
+   not just the final position. */
+function encodeBoard(b){
+ return b.map(function(p){
+   return p?(p.c==="w"?p.t.toUpperCase():p.t):".";}).join("");
+}
+function decodeBoard(s){
+ var out=new Array(N*N).fill(null);
+ if(typeof s!=="string")return out;
+ for(var i=0;i<Math.min(N*N,s.length);i++){
+   var ch=s[i];if(ch===".")continue;
+   out[i]={t:ch.toLowerCase(),c:ch===ch.toUpperCase()?"w":"b",id:"h"+i};
+ }
+ return out;
+}
+function makeSnapshot(overrides){
  /* points are authoritative in the snapshot; logLen versions it so
     a stale snapshot can never overwrite newer local state */
- return {board:S.board,points:{w:S.points.w,b:S.points.b},
-  capturedBy:S.capturedBy,turnNo:S.turnNo,
-  turnColor:S.turnColor,log:S.log,logLen:S.log.length,lastMove:S.lastMove,
-  winner:S.winner,winReason:S.winReason,draw:!!S.draw};
+ /* board as sparse {index:piece} object, NOT an array: cleanRTDB
+    strips nulls from arrays, which shifted every piece index and
+    corrupted the position on refresh/reconnect (live play via
+    actions looked fine, snapshot restore was wrong) */
+ var boardObj={};
+ S.board.forEach(function(p,i){if(p)boardObj[i]={t:p.t,c:p.c,id:p.id};});
+ var o=overrides||{};
+ return {board:boardObj,
+  points:o.points||{w:S.points.w,b:S.points.b},
+  capturedBy:S.capturedBy,turnNo:o.turnNo||S.turnNo,
+  turnColor:o.turnColor||S.turnColor,log:S.log,logLen:S.log.length,
+  lastMove:S.lastMove,
+  winner:S.winner,winReason:S.winReason,draw:!!S.draw,
+  history:gameHistory.map(function(h,i){var last=i===gameHistory.length-1;
+    return{
+    b:encodeBoard(h.board),
+    points:(last&&o.points)?o.points:h.points,capturedBy:h.capturedBy,
+    turnNo:(last&&o.turnNo)?o.turnNo:h.turnNo,
+    notation:h.notation,lastMove:h.lastMove,
+    arrowFail:!!h.arrowFail};})};
 }
 function clampPoints(p){
  return {w:Math.max(0,Math.min(RULES.pointCap,(p&&p.w)||0)),
@@ -122,20 +177,42 @@ function loadSnapshot(snap){
  S.winReason=snap.winReason||"";S.draw=!!snap.draw;
  S.burst=null;S.planColor=null;coverInfo=null;planBoard=null;planQueue=[];
  S.phase=(S.winner||S.draw)?"over":"player";
- gameHistory=[];reviewIdx=null;pushHistory("線上同步",S.lastMove,false);
+ var hist=normArr(snap.history);
+ if(hist.length){
+   gameHistory=hist.map(function(h){var c=h.capturedBy||{};
+     return {board:decodeBoard(h.b),points:clampPoints(h.points),
+      capturedBy:{w:normArr(c.w),b:normArr(c.b)},turnNo:h.turnNo||1,
+      notation:h.notation||"",lastMove:h.lastMove||null,
+      arrowFail:!!h.arrowFail};});
+   reviewIdx=null;
+ }else{
+   gameHistory=[];reviewIdx=null;pushHistory("線上同步",S.lastMove,false);
+ }
  undoStack=[snapshot()];selected=null;selectedMoves=[];hintMove=null;
  flipped=(O.my==="b");render();
 }
-function writeSnapshot(phaseKind){
- clearTimeout(O.snapshotTimer);
+function writeSnapshot(phaseKind,overrides){
+ clearTimeout(O.snapshotTimer);O.pendingSnap=null;
  if(!O.roomRef)return;
- var upd={};upd["public/snapshot"]=cleanRTDB(makeSnapshot());
+ /* never overwrite a newer snapshot with stale local state
+    (e.g. visibility flush from a client that missed moves) */
+ if(typeof O.seenLogLen==="number"&&S.log.length<O.seenLogLen)return;
+ O.seenLogLen=S.log.length;
+ var upd={};upd["public/snapshot"]=cleanRTDB(makeSnapshot(overrides));
  if(phaseKind)upd["public/phase"]={kind:phaseKind,by:O.uid,ts:Date.now()};
  roomPath("").update(upd).catch(function(e){omsg("同步失敗："+e.message,true);});
 }
-function writeSnapshotSoon(phaseKind){
+function writeSnapshotSoon(phaseKind,overrides){
  clearTimeout(O.snapshotTimer);
- O.snapshotTimer=setTimeout(function(){writeSnapshot(phaseKind);},950);
+ O.pendingSnap={kind:phaseKind,overrides:overrides};
+ O.snapshotTimer=setTimeout(function(){
+   writeSnapshot(phaseKind,overrides);},250);
+}
+function offlineBlock(){
+ if(navigator.onLine!==false)return false;
+ transientMsg="⚠ 目前離線，恢復連線後再下（避免兩邊局面分岔）";
+ omsg("離線中：走棋已擋下，連線恢復會自動重新同步",true);
+ render();return true;
 }
 function sendAction(a){
  a.uid=O.uid;a.ts=Date.now();
@@ -161,6 +238,7 @@ commitPlayerMove=function(m,context,color){
  if(!isOnline())return _commit(m,context,color);
  color=color||activeColor();
  if(context==="planning")return _commit(m,context,color);
+ if(offlineBlock())return;
  if(context==="defender"){
   /* lock reaction secretly, do not execute yet */
   var piece=S.board[idx(m.fr,m.fc)],cap=S.board[idx(m.tr,m.tc)];
@@ -178,11 +256,15 @@ commitPlayerMove=function(m,context,color){
    pointsAfter:pa,points:pts});
  authoritativePoints={color:color,value:pa};
  _commit(m,context,color);
- writeSnapshotSoon("turn");
+ /* snapshot overrides: turn/points only update in the animation
+    callback, but a refresh must already see post-move state */
+ writeSnapshotSoon("turn",{points:pts,turnColor:opp(color),
+   turnNo:S.turnNo+(color==="b"?1:0)});
 };
 var _confirm=confirmPlanning;
 confirmPlanning=function(){
  if(!isOnline())return _confirm();
+ if(offlineBlock())return; /* planning kept, confirm again online */
  if(S.phase==="counterPlanning"){
   if(planQueue.length<1){transientMsg="大反擊至少排 1 步";render();return;}
   var cq=planQueue.slice();planBoard=null;planQueue=[];S.planColor=null;
@@ -256,18 +338,56 @@ setInterval(function(){
    re-drive onPhase. handledPhase/execId make this idempotent. */
 setInterval(function(){
  if(!isOnline()||!O.roomRef||!O.my||!O.players.w||!O.players.b)return;
- var waiting=S.phase==="onlineWait"||
-   (S.phase==="player"&&S.turnColor!==O.my&&S.phase!=="over");
+ if(S.phase==="executing"||S.phase==="over"||isPlanning())return;
+ var waiting=S.phase==="onlineWait"||S.phase==="counterChoice"||
+   S.phase==="playerReaction"||
+   (S.phase==="player"&&S.turnColor!==O.my);
  if(!waiting)return;
  roomPath("public/phase").once("value").then(function(snap){
-   var phase=snap.val();if(!phase)return;
-   if(phase.kind==="burstDeclared"&&phase.attacker!==O.my&&
-      S.phase==="player")onPhase(phase);
-   else if(S.phase==="onlineWait"&&
-      (phase.kind==="defenderLocked"||phase.kind==="reveal"||
-       phase.kind==="execute"))onPhase(phase);
+   restorePhase(snap.val());
  }).catch(function(){});
 },2000);
+/* Rebuild local phase from the public phase node. Used on join/
+   refresh/reconnect and by the watchdog: previously only the
+   defender's burstDeclared was restored, so an attacker refreshing
+   while waiting landed in "player" phase and could move again, and
+   a defender refreshing after locking waited forever. */
+function restorePhase(phase){
+ if(!phase||!O.my||S.phase==="executing"||S.phase==="over")return;
+ /* snapshot reload may have reset us to "player" after this phase
+    was already handled once — allow re-driving it */
+ var key=phase.kind+":"+phase.id+":"+(phase.by||"");
+ if(S.phase==="player"&&O.handledPhase===key)O.handledPhase="";
+ var mine=phase.attacker===O.my;
+ if(phase.kind==="burstDeclared"){
+   if(!mine){onPhase(phase);return;}
+   if(S.phase!=="onlineWait"){
+     S.burst={attacker:O.my,queue:[],results:[],counter:null,
+       counterResults:[],seq:null,seqIdx:0,currentPrefix:null,
+       cost:0,counterCost:0,id:phase.id};
+     S.phase="onlineWait";
+     burstBanner="大攻勢已秘密鎖定，等對方盲選反應或大反擊…";
+     selected=null;selectedMoves=[];render();
+   }
+   return;
+ }
+ if(phase.kind==="defenderLocked"){
+   if(mine){onPhase(phase);return;} /* attacker reveals */
+   if(S.phase!=="onlineWait"){
+     S.phase="onlineWait";
+     burstBanner="防禦已秘密鎖定，等攻方揭曉佈局…";
+     selected=null;selectedMoves=[];render();
+   }
+   return;
+ }
+ if(phase.kind==="reveal"){
+   if(!mine){onPhase(phase);return;} /* defender executes */
+   if(S.phase!=="onlineWait"){S.phase="onlineWait";
+     burstBanner="佈局已揭曉，等對方揭曉應對並執行…";render();}
+   return;
+ }
+ if(phase.kind==="execute")startExecution(phase);
+}
 function startExecution(phase){
  if(O.execId===phase.id)return;
  O.execId=phase.id;
@@ -390,8 +510,12 @@ function applyRemoteAction(a){
  if(a.type==="drawAccept"){S.draw=true;S.winner=null;S.winReason="雙方同意和棋";
    S.phase="over";logLine("雙方同意和棋",true);render();return;}
  if(a.type==="drawDecline"){transientMsg="對方拒絕和棋，繼續對局";render();return;}
- if(a.type==="rematchOffer"){O.rematchFrom=a.color;updateOnlinePanel();
-   transientMsg="對方邀請再來一局（交換先後手），在線上對戰區接受";render();return;}
+ if(a.type==="rematchOffer"){
+   if(O.rematchSent){acceptRematch();return;} /* both offered = accept */
+   O.rematchFrom=a.color;updateOnlinePanel();
+   transientMsg="對方邀請再來一局（交換先後手），點「再來一局」接受";render();return;}
+ if(a.type==="rematchCancel"){O.rematchFrom=null;updateOnlinePanel();
+   transientMsg="對方取消了再來一局邀請";render();return;}
 }
 
 /* --- buttons that must go through the network --- */
@@ -402,12 +526,29 @@ function captureBtn(id,fn){
  },true);
 }
 captureBtn("btn-undo",function(){transientMsg="線上對戰不能悔棋";render();});
-captureBtn("btn-restart",function(){
+function oppOnline(){
+ var u=O.my==="w"?O.players.b:O.players.w;
+ var seen=u?O.presence[u]:null;
+ return seen===true||!!(seen&&Date.now()-seen<45000);
+}
+function requestRematch(){
  if(!O.code){transientMsg="先建立或加入房間";render();return;}
+ if(O.rematchFrom){acceptRematch();return;} /* they offered: accept */
+ if(O.rematchSent){ /* second tap cancels the offer */
+   O.rematchSent=false;sendAction({type:"rematchCancel",color:O.my});
+   transientMsg="已取消再來一局邀請";updateOnlinePanel();render();return;}
+ O.rematchSent=true;
  sendAction({type:"rematchOffer",color:O.my});
- transientMsg="已邀請再來一局（交換先後手），等對方接受";render();});
+ transientMsg=oppOnline()
+   ?"已邀請再來一局（交換先後手），等對方接受（再點一次取消）"
+   :"對方目前離線：邀請已送出，他回來會看到（再點一次取消）";
+ updateOnlinePanel();render();
+}
+captureBtn("btn-restart",requestRematch);
+captureBtn("again",requestRematch);
 captureBtn("btn-resign",function(){
- if(!O.code||S.phase==="over")return;
+ if(S.phase==="over"){transientMsg="對局已結束";render();return;}
+ if(!O.code)return;
  if(!resignArmed){resignArmed=true;render();return;}
  resignArmed=false;gameToken++;cancelAnim();
  S.winner=opp(O.my);S.winReason=colorName(O.my)+"認輸";S.phase="over";S.burst=null;
@@ -446,7 +587,11 @@ function initFirebase(){
  fbReady=new Promise(function(resolve,reject){
   if(typeof firebase==="undefined"){reject(new Error("Firebase SDK 載入失敗"));return;}
   if(!firebase.apps.length)firebase.initializeApp(FB_CONFIG);
-  firebase.auth().signInAnonymously().then(function(cred){
+  /* explicit LOCAL persistence: same anonymous uid across refresh,
+     so the room slot is still ours when we come back */
+  firebase.auth().setPersistence(firebase.auth.Auth.Persistence.LOCAL)
+  .catch(function(){}).then(function(){
+   return firebase.auth().signInAnonymously();}).then(function(cred){
     O.uid=cred.user.uid;resolve(O.uid);
   }).catch(reject);
  }).catch(function(e){
@@ -494,7 +639,29 @@ function joinByCode(code){
     if(!p.white&&!p.black){omsg("找不到房間 "+code+"，確認房號",true);return;}
     if(p.white===O.uid)return joinRoom(code,"w");
     if(p.black===O.uid)return joinRoom(code,"b");
-    if(p.white&&p.black){omsg("房間已滿（已有兩位玩家）",true);return;}
+    if(p.white&&p.black){
+      /* uid changed (storage evicted): if this is the room/color we
+         remember and that slot is offline, reclaim it */
+      var rec=recalledRoom();
+      if(rec&&rec.code===code&&(rec.color==="w"||rec.color==="b")){
+        var slotUid=rec.color==="w"?p.white:p.black;
+        return ref.child("public/presence/"+slotUid).once("value")
+        .then(function(ps){
+          var seen=ps.val();
+          if(seen&&Date.now()-seen<45000){
+            omsg("房間已滿（已有兩位玩家）",true);return;}
+          var slot=rec.color==="w"?"white":"black";
+          return ref.child("players/"+slot).transaction(function(cur){
+            return cur===slotUid?O.uid:undefined;
+          }).then(function(res){
+            if(res.committed){omsg("已回到原本的房間與顏色");
+              joinRoom(code,rec.color);}
+            else omsg("房間已滿（已有兩位玩家）",true);
+          });
+        });
+      }
+      omsg("房間已滿（已有兩位玩家）",true);return;
+    }
     var color=p.white?"b":"w",slot=color==="w"?"white":"black";
     return ref.child("players/"+slot).transaction(function(cur){
       if(cur)return;return O.uid;
@@ -507,12 +674,14 @@ function joinByCode(code){
    "（請確認匿名登入已啟用、資料庫規則已發布）",true);});
 }
 function joinRoom(code,color,created){
- O.code=code;O.my=color;O.handledPhase="";O.execId="";
+ O.code=code;O.my=color;O.handledPhase="";O.execId="";O.seenLogLen=0;
+ O.drawFrom=null;O.rematchFrom=null;O.rematchSent=false;
  O.roomRef=firebase.database().ref("rooms/"+code);
  history.replaceState(null,"","?room="+code);
+ rememberRoom();clearJoinInput();
  startGame();
  var pres=roomPath("public/presence/"+O.uid);
- pres.onDisconnect().remove();pres.set(true);
+ pres.onDisconnect().remove();pres.set(Date.now());
  O.players={w:null,b:null};O.players[color]=O.uid;
  roomPath("players").on("value",function(snap){
    var p=snap.val()||{};O.players={w:p.white,b:p.black};
@@ -525,7 +694,8 @@ function joinRoom(code,color,created){
  roomPath("public/gameId").on("value",function(snap){
    var gid=snap.val()||1;
    if(O.gameId&&gid!==O.gameId){
-     O.gameId=gid;O.handledPhase="";O.execId="";O.drawFrom=null;O.rematchFrom=null;
+     O.gameId=gid;O.handledPhase="";O.execId="";O.drawFrom=null;
+     O.rematchFrom=null;O.rematchSent=false;O.seenLogLen=0;
      roomPath("public/snapshot").once("value").then(function(s){
        loadSnapshot(s.val());omsg("新局開始，你是"+colorName(O.my));});
    }else O.gameId=gid;
@@ -533,9 +703,7 @@ function joinRoom(code,color,created){
  roomPath("public/snapshot").once("value").then(function(snap){
    if(snap.val())loadSnapshot(snap.val());
    roomPath("public/phase").once("value").then(function(ps){
-     var phase=ps.val();
-     if(phase&&(phase.kind==="burstDeclared"||phase.kind==="defenderLocked"||
-        phase.kind==="reveal"||phase.kind==="execute"))onPhase(phase);
+     restorePhase(ps.val());
    });
  });
  /* child_added replays history on (re)join; snapshot already contains
@@ -547,10 +715,18 @@ function joinRoom(code,color,created){
      if(seen[s2.key])return;seen[s2.key]=1;
      applyRemoteAction(s2.val());});
  });
- roomPath("public/phase").on("value",function(snap){onPhase(snap.val());});
+ roomPath("public/phase").on("value",function(snap){restorePhase(snap.val());});
  /* authoritative snapshot self-heal (points / missed actions) */
  roomPath("public/snapshot").on("value",function(snap){
-   adoptSnapshotPoints(snap.val());});
+   var v=snap.val();
+   if(v&&typeof v.logLen==="number"){
+     /* new game (rematch) resets logLen: don't let last game's
+        high-water mark block this game's snapshot writes */
+     if(v.logLen<(O.seenLogLen||0)&&S.log.length<=v.logLen+1)
+       O.seenLogLen=v.logLen;
+     else O.seenLogLen=Math.max(O.seenLogLen||0,v.logLen);
+   }
+   adoptSnapshotPoints(v);});
  updateOnlinePanel();
  omsg(created?("房間已建立，你執"+(color==="w"?"白":"黑")+"，等待對手加入。把連結或房號傳給朋友")
    :("已加入房間，你執"+(color==="w"?"白":"黑")));
@@ -566,7 +742,7 @@ function acceptRematch(){
   upd["public/actions"]=null;
   upd["public/gameId"]=(O.gameId||1)+1;
   return roomPath("").update(upd);
- }).then(function(){O.rematchFrom=null;updateOnlinePanel();})
+ }).then(function(){O.rematchFrom=null;O.rematchSent=false;updateOnlinePanel();})
  .catch(function(e){omsg("重開失敗："+e.message,true);});
 }
 function updateOnlinePanel(){
@@ -589,8 +765,10 @@ function updateOnlinePanel(){
    $("online-draw-no").style.display="none";
    $("online-rematch").style.display="none";return;}
  var oppUid=O.my==="w"?O.players.b:O.players.w;
+ var oppSeen=oppUid?O.presence[oppUid]:null;
  var oppState=!oppUid?"等朋友加入…":
-   (O.presence[oppUid]?"對方在線":"對方離線（等他回來）");
+   ((oppSeen===true||(oppSeen&&Date.now()-oppSeen<45000))
+     ?"對方在線":"對方離線（等他回來）");
  info.innerHTML="🌐 房號 <b>"+O.code+"</b>・你執<b>"+(O.my==="w"?"白":"黑")+"</b>・"+oppState+
   (oppUid?"":'<br><span style="word-break:break-all">'+location.origin+location.pathname+
   "?room="+O.code+"</span>");
@@ -626,6 +804,40 @@ $("online-draw-no").addEventListener("click",function(){
  sendAction({type:"drawDecline",color:O.my});
  O.drawFrom=null;updateOnlinePanel();render();});
 $("online-rematch").addEventListener("click",acceptRematch);
+$("join-code").addEventListener("focus",function(){this.select();});
+/* presence heartbeat (timestamp): iOS suspends timers in background,
+   so a stale timestamp = offline even if onDisconnect hasn't fired */
+setInterval(function(){
+ if(!isOnline()||!O.roomRef||!O.uid)return;
+ if(document.visibilityState==="visible")
+   roomPath("public/presence/"+O.uid).set(Date.now()).catch(function(){});
+ updateOnlinePanel();
+},12000);
+/* reconnect / back-to-foreground: re-announce presence, pull the
+   authoritative snapshot + phase, and re-drive any waiting state.
+   Snapshot adoption is versioned (logLen) so this cannot roll back
+   newer local state or duplicate moves. */
+function resyncOnline(){
+ if(!isOnline()||!O.roomRef||!O.uid)return;
+ var pres=roomPath("public/presence/"+O.uid);
+ pres.onDisconnect().remove();pres.set(Date.now()).catch(function(){});
+ roomPath("public/snapshot").once("value").then(function(snap){
+   adoptSnapshotPoints(snap.val());
+   return roomPath("public/phase").once("value");
+ }).then(function(ps){restorePhase(ps.val());})
+ .catch(function(){});
+}
+window.addEventListener("online",function(){
+ omsg("連線恢復，重新同步中…");resyncOnline();});
+window.addEventListener("offline",function(){
+ omsg("離線中：走棋已擋下，恢復後自動同步",true);});
+document.addEventListener("visibilitychange",function(){
+ if(document.visibilityState==="visible")resyncOnline();
+ else if(isOnline()&&O.roomRef&&O.code){
+   /* flush pending snapshot before iOS freezes the page */
+   if(O.pendingSnap)writeSnapshot(O.pendingSnap.kind,O.pendingSnap.overrides);
+ }
+});
 /* render hook: online labels + button gating */
 var _render=render;
 render=function(){
@@ -638,7 +850,12 @@ render=function(){
  var undoBtn=$("btn-undo");if(undoBtn&&!isPlanning())undoBtn.disabled=true;
  var aux=$("btn-aux");
  if(aux&&!isPlanning()){aux.textContent="🤝 提和";aux.disabled=!O.code||S.phase!=="player";}
- var rs=$("btn-restart");if(rs)rs.textContent="再來一局";
+ var rs=$("btn-restart");
+ if(rs)rs.textContent=O.rematchFrom?"接受再來一局":
+   (O.rematchSent?"已邀請再來一局（點取消）":"再來一局");
+ var ag=$("again");
+ if(ag&&S.phase==="over")ag.textContent=O.rematchFrom?"接受再來一局（交換先後手）":
+   (O.rematchSent?"已邀請，等對方接受（點取消）":"再來一局（交換先後手）");
  var rg=$("btn-resign");
  if(rg)rg.textContent=resignArmed?"確定認輸？":"認輸";
 };
@@ -679,6 +896,6 @@ $("btn-back-menu").addEventListener("click",function(){
 });
 /* auto-join from ?room= */
 var q=new URLSearchParams(location.search).get("room");
-if(q){switchMode("online");$("join-code").value=q.toUpperCase();
+if(q){switchMode("online");clearJoinInput();
  initFirebase().then(function(){joinByCode(q);}).catch(function(){});}
 })();

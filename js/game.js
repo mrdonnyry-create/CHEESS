@@ -161,7 +161,7 @@ function planExclude(){
 function pieceHtml(type,color,hidden){
   var elite=type==="e";
   return '<span class="piece '+color+(elite?" elite":"")+(hidden?" hidden":"")+'">'+
-    GLYPHS[type]+(elite?"<i>★</i>":"")+"</span>";
+    pieceSvg(type,color)+"</span>";
 }
 function dispRC(r,c){return effFlip()?{r:N-1-r,c:N-1-c}:{r:r,c:c};}
 var reducedMotion=window.matchMedia&&

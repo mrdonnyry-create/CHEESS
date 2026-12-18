@@ -21,7 +21,8 @@ function pips(n){
 function capturedHtml(list,colorClass){
   var order={q:0,r:1,b:2,n:3,e:4,p:5};
   return list.slice().sort(function(a,b){return order[a]-order[b];})
-    .map(function(t){return '<span class="'+colorClass+'">'+GLYPHS[t]+(t==="e"?"★":"")+"</span>";}).join("");
+    .map(function(t){return '<span class="cappiece">'+
+      pieceSvg(t,colorClass==="cw"?"w":"b")+"</span>";}).join("");
 }
 function viewSrc(){
   return (reviewIdx!==null&&gameHistory[reviewIdx])?gameHistory[reviewIdx]:S;

@@ -14,7 +14,42 @@ var N = 10;
 var BACK_RANK = ["n","r","b","n","q","k","n","b","r","n"];
 var VALUES = {p:120,e:280,n:360,b:330,r:480,q:900,k:20000};
 var NAMES = {p:"兵",e:"精兵",n:"馬",b:"象",r:"車",q:"后",k:"王"};
-var GLYPHS = {p:"♟",e:"♟",n:"♞",b:"♝",r:"♜",q:"♛",k:"♚"};
+/* Pieces are inline SVG silhouettes, NOT Unicode chess glyphs:
+   iOS Safari renders some filled glyphs (♟♞…) in a font/emoji
+   presentation that ignores CSS color, so half the white pieces
+   came out black on iPhone. SVG fill/stroke is deterministic
+   everywhere. Paths are simple original silhouettes, 45x45 box. */
+var PIECE_PATHS = {
+ p:'<circle cx="22.5" cy="12" r="6"/><path d="M15.5 37 L18 21.5 Q22.5 19 27 21.5 L29.5 37 Z"/>',
+ e:'<circle cx="22.5" cy="12" r="6"/><path d="M15.5 37 L18 21.5 Q22.5 19 27 21.5 L29.5 37 Z"/>',
+ n:'<path d="M13.5 37 L13.5 29.5 Q13.5 23.5 18.5 19.5 L15.5 11 L20 13.5 Q23.5 7.5 29.5 9.5 L33 15.5 L27.5 18.5 Q30.5 23.5 29.8 29.5 L30.5 37 Z"/>',
+ b:'<path d="M22.5 5.5 Q32 13.5 32 22.5 Q32 30 27 33.5 L18 33.5 Q13 30 13 22.5 Q13 13.5 22.5 5.5 Z"/>',
+ r:'<path d="M11 18 L11 8 L16 8 L16 12 L20 12 L20 8 L25 8 L25 12 L29 12 L29 8 L34 8 L34 18 Z"/><path d="M13 37 L14.5 20 L30.5 20 L32 37 Z"/>',
+ q:'<circle cx="8.5" cy="12" r="2.6"/><circle cx="15.5" cy="8" r="2.6"/><circle cx="22.5" cy="6.5" r="2.6"/><circle cx="29.5" cy="8" r="2.6"/><circle cx="36.5" cy="12" r="2.6"/><path d="M10.5 35 L8.5 15 L15.5 23 L19 11 L22.5 21 L26 11 L29.5 23 L36.5 15 L34.5 35 Z"/>',
+ k:'<path d="M21 3.5 L24 3.5 L24 6.5 L27 6.5 L27 9.5 L24 9.5 L24 12.5 L21 12.5 L21 9.5 L18 9.5 L18 6.5 L21 6.5 Z"/><path d="M12.5 37 L14.5 21 Q15 13.5 22.5 13.5 Q30 13.5 30.5 21 L32.5 37 Z"/>'
+};
+var PIECE_DETAILS = {
+ p:'<path d="M16.5 30.5 L28.5 30.5"/>',
+ e:'<path d="M16.5 30.5 L28.5 30.5"/>',
+ n:'<circle cx="24.5" cy="14.5" r="1.3" class="eye"/><path d="M17 27 Q21 24 26 26"/>',
+ b:'<path d="M18 25 L27 16"/><path d="M16 30.5 L29 30.5"/>',
+ r:'<path d="M14.8 27 L30.2 27"/>',
+ q:'<path d="M12 30.5 L33 30.5"/>',
+ k:'<path d="M15.5 29 L29.5 29"/>'
+};
+function pieceSvg(type,color){
+  var fill=color==="w"?"#fdfbf4":"#211f1c";
+  var line=color==="w"?"#2a2620":"#e9e1cb";
+  var star=type==="e"
+    ?'<path d="M35 3 L36.8 8.2 L42.3 8.4 L38 11.8 L39.4 17.2 L35 14.2 L30.6 17.2 L32 11.8 L27.7 8.4 L33.2 8.2 Z" fill="#e8a812" stroke="#8a5f00" stroke-width="1.1"/>'
+    :"";
+  return '<svg viewBox="0 0 45 45" aria-hidden="true" focusable="false">'+
+    '<g fill="'+fill+'" stroke="'+line+'" stroke-width="1.7" stroke-linejoin="round">'+
+    PIECE_PATHS[type]+
+    '<rect x="11" y="37" width="23" height="3.6" rx="1.6"/></g>'+
+    '<g fill="none" stroke="'+line+'" stroke-width="1.5" stroke-linecap="round">'+
+    (PIECE_DETAILS[type]||"")+'</g>'+star+'</svg>';
+}
 var RANGE = {r:4,b:4,q:5}; /* sliding range caps */
 /* Economy rules (v5 A/B tested in bot-vs-bot simulation):
    blackStart = command points black starts with;
