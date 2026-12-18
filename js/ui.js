@@ -349,28 +349,38 @@ function render(){
   var burstBtn=document.getElementById("btn-burst");
   var endBtn=document.getElementById("btn-end");
   var undoBtn=document.getElementById("btn-undo");
+  var clearBtn=document.getElementById("btn-clear-plan");
+  if(clearBtn){
+    clearBtn.style.display=isPlanning()?"":"none";
+    clearBtn.disabled=reviewing||!planQueue.length;
+  }
   var turnC=is2p()?S.turnColor:"w";
   var noMoves=S.phase==="player"&&!genMoves(S.board,turnC,null).length;
   if(isPlanning()){
     var counter=S.phase==="counterPlanning";
     burstBtn.disabled=!!anim||reviewing||planQueue.length<(counter?1:2);
     burstBtn.className="btn active";
-    burstBtn.textContent=(counter?"確認大反擊":"確認發動")+
+    burstBtn.textContent=(counter?"確認反擊":"確認攻勢")+"・不可反悔"+
       "（耗 "+planCost(planQueue.length)+" 點）";
-    endBtn.disabled=!!anim||reviewing||!planQueue.length;
-    endBtn.textContent="撤一步";
-    undoBtn.disabled=!!anim||reviewing;
-    undoBtn.textContent=counter?"取消反擊":"取消佈局";
+    endBtn.disabled=reviewing||!planQueue.length;
+    endBtn.textContent="刪除上一步";
+    undoBtn.disabled=reviewing;
+    undoBtn.textContent=counter?"取消反擊佈局":"取消佈局";
   }else{
     burstBtn.disabled=!!anim||reviewing||!(S.phase==="player"&&S.points[turnC]>=2);
     burstBtn.className="btn primary";
     burstBtn.textContent="大攻勢（"+S.points[turnC]+" 點）";
     endBtn.disabled=!!anim||reviewing||!noMoves;
     endBtn.textContent=noMoves?"跳過回合":"結束回合";
-    undoBtn.disabled=!!anim||reviewing||
-      !((S.phase==="player"&&undoStack.length>=2)||
-        (S.phase==="over"&&undoStack.length>=1));
-    undoBtn.textContent=is2p()&&undoArmed?"同意悔棋？":"悔棋";
+    if(S.phase==="playerReaction"){
+      undoBtn.disabled=!!anim||reviewing;
+      undoBtn.textContent="回到應對選擇";
+    }else{
+      undoBtn.disabled=!!anim||reviewing||
+        !((S.phase==="player"&&undoStack.length>=2)||
+          (S.phase==="over"&&undoStack.length>=1));
+      undoBtn.textContent=is2p()&&undoArmed?"同意悔棋？":"悔棋";
+    }
   }
   document.getElementById("btn-hint").disabled=
     !!anim||reviewing||!assistHint||!(playerToMove()||isPlanning());
@@ -515,9 +525,14 @@ document.getElementById("btn-burst").addEventListener("click",function(){
   if(isPlanning())confirmPlanning();
   else startPlanning();
 });
+document.getElementById("btn-clear-plan").addEventListener("click",function(){
+  if(reviewIdx!==null)return;
+  if(isPlanning()){cancelAnim();clearPlanQueue();}
+});
 document.getElementById("btn-end").addEventListener("click",function(){
-  if(anim||reviewIdx!==null)return;
-  if(isPlanning()){undoPlanStep();return;}
+  if(reviewIdx!==null)return;
+  if(isPlanning()){cancelAnim();undoPlanStep();return;}
+  if(anim)return;
   var turnC=is2p()?S.turnColor:"w";
   if(S.phase==="player"&&!genMoves(S.board,turnC,null).length){
     logLine((turnC==="w"?"白":"黑")+" 無棋可走，跳過",false);
@@ -563,8 +578,17 @@ document.getElementById("btn-hint").addEventListener("click",function(){
   render();
 });
 function doUndo(){
-if(anim||S.phase==="cover")return;
-if(isPlanning()){cancelPlanning();return;}
+if(S.phase==="cover")return;
+if(isPlanning()){cancelAnim();cancelPlanning();return;}
+if(anim)return;
+if(S.phase==="playerReaction"&&S.burst){
+  /* regret choosing reaction before actually moving: back to choice */
+  S.burst.seq=null;S.phase="counterChoice";
+  selected=null;selectedMoves=[];hintMove=null;
+  burstBanner="對方發動大攻勢！你不知道它排幾步、打哪，先盲選應對方式：";
+  transientMsg="已回到應對選擇";
+  render();return;
+}
 if(is2p()&&!undoArmed){
 if(!((S.phase==="player"&&undoStack.length>=2)||
 (S.phase==="over"&&undoStack.length>=1)))return;

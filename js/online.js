@@ -279,7 +279,7 @@ confirmPlanning=function(){
    cost:burstCost(queue.length),counterCost:0,id:burstId};
  logLine((attacker==="w"?"白":"黑")+" 發動大攻勢（秘密佈局，步數與目標保密）",true);
  S.phase="onlineWait";
- burstBanner="大攻勢已秘密鎖定，等對方盲選反應或大反擊…（對方不知道幾步、打哪）";
+ burstBanner="大攻勢已秘密鎖定（不可反悔），等對方盲選反應或大反擊…（對方不知道幾步、打哪）";
  selected=null;selectedMoves=[];render();
  Promise.resolve().then(function(){
    return roomPath("private/"+O.uid).set(cleanRTDB({burstId:burstId,queue:queue}));
@@ -519,13 +519,16 @@ function applyRemoteAction(a){
 }
 
 /* --- buttons that must go through the network --- */
-function captureBtn(id,fn){
+function captureBtn(id,fn,passFn){
  $(id).addEventListener("click",function(ev){
   if(!isOnline())return;
+  if(passFn&&passFn())return; /* let the normal handler run */
   ev.stopPropagation();ev.preventDefault();fn();
  },true);
 }
-captureBtn("btn-undo",function(){transientMsg="線上對戰不能悔棋";render();});
+/* btn-undo doubles as 取消佈局 while planning: let that through */
+captureBtn("btn-undo",function(){transientMsg="線上對戰不能悔棋";render();},
+ function(){return isPlanning()||S.phase==="playerReaction";});
 function oppOnline(){
  var u=O.my==="w"?O.players.b:O.players.w;
  var seen=u?O.presence[u]:null;
@@ -847,7 +850,9 @@ render=function(){
  if(turnEl)turnEl.textContent="第 "+S.turnNo+" 回合・線上對戰";
  var burstBtn=$("btn-burst");
  if(burstBtn&&!isPlanning())burstBtn.disabled=!myInput()||S.points[O.my||"w"]<2||!!anim;
- var undoBtn=$("btn-undo");if(undoBtn&&!isPlanning())undoBtn.disabled=true;
+ var undoBtn=$("btn-undo");
+ if(undoBtn){undoBtn.style.display=(isPlanning()||S.phase==="playerReaction")?"":"none";
+   if(!isPlanning()&&S.phase!=="playerReaction")undoBtn.disabled=true;}
  var aux=$("btn-aux");
  if(aux&&!isPlanning()){aux.textContent="🤝 提和";aux.disabled=!O.code||S.phase!=="player";}
  var rs=$("btn-restart");
@@ -862,7 +867,7 @@ render=function(){
 /* --- main menu screens --- */
 /* menu markup/CSS injected here: index.html upload has a size cap */
 (function(){
- var st=document.createElement("style");st.textContent="  /* ===== main menu + per-mode screens ===== */\n  #mainmenu{display:none;max-width:460px;margin:8vh auto 0;padding:0 6px;text-align:center}\n  body[data-screen=\"menu\"] #mainmenu{display:block}\n  body[data-screen=\"menu\"] #statusbar,body[data-screen=\"menu\"] #layout{display:none}\n  #mainmenu h1{font-size:26px;margin:0 0 4px;letter-spacing:1px}\n  #mainmenu .sub{color:var(--muted);font-size:12.5px;margin-bottom:18px;line-height:1.5}\n  .menubtn{display:block;width:100%;text-align:left;background:var(--panel);border:1px solid var(--line);\n    border-radius:13px;padding:13px 16px;margin:9px 0;box-shadow:var(--shadow);cursor:pointer}\n  .menubtn:active{transform:scale(.985)}\n  .menubtn .t{font-size:17px;font-weight:800}\n  .menubtn .d{font-size:12px;color:var(--muted);margin-top:2px;line-height:1.45}\n  .menubtn.primary{border-color:var(--accent)}\n  .menubtn.small{padding:9px 16px}\n  .menubtn.small .t{font-size:14px}\n  #btn-back-menu{flex:0 0 auto;padding:4px 9px;min-height:28px;font-size:12px;font-weight:700;\n    border:1px solid var(--line);border-radius:8px;background:var(--panel2)}\n  /* online screen: only board + essential controls */\n  body[data-screen=\"online\"] #seg-mode,\n  body[data-screen=\"online\"] #seg-diff,\n  body[data-screen=\"online\"] .grouplabel,\n  body[data-screen=\"online\"] #tgl-dots,body[data-screen=\"online\"] #tgl-threat,\n  body[data-screen=\"online\"] #tgl-hint,body[data-screen=\"online\"] #tgl-autoflip,\n  body[data-screen=\"online\"] #tgl-handoff,body[data-screen=\"online\"] #btn-flip,\n  body[data-screen=\"online\"] #btn-hint,body[data-screen=\"online\"] #btn-undo,\n  body[data-screen=\"online\"] #reviewbar,body[data-screen=\"online\"] #rulesline,\n  body[data-screen=\"online\"] #loadpanel,\n  body[data-screen=\"online\"] #btn-save,body[data-screen=\"online\"] #btn-copy-code,\n  body[data-screen=\"online\"] #btn-load,body[data-screen=\"online\"] #go-undo\n  {display:none!important}\n  body[data-screen=\"online\"] #online-panel{display:block!important}\n  /* vs-computer / local screens: no online panel */\n  body[data-screen=\"play\"] #online-panel,body[data-screen=\"2p\"] #online-panel,\n  body[data-screen=\"spec\"] #online-panel{display:none!important}\n  body[data-screen=\"play\"] #tgl-autoflip,body[data-screen=\"play\"] #tgl-handoff{display:none!important}\n  .sq .condring{position:absolute;inset:3%;border-radius:50%;border:3px dashed rgba(128,60,180,.9);pointer-events:none;z-index:2}\n\n";document.head.appendChild(st);
+ var st=document.createElement("style");st.textContent="  /* ===== main menu + per-mode screens ===== */\n  #mainmenu{display:none;max-width:460px;margin:8vh auto 0;padding:0 6px;text-align:center}\n  body[data-screen=\"menu\"] #mainmenu{display:block}\n  body[data-screen=\"menu\"] #statusbar,body[data-screen=\"menu\"] #layout{display:none}\n  #mainmenu h1{font-size:26px;margin:0 0 4px;letter-spacing:1px}\n  #mainmenu .sub{color:var(--muted);font-size:12.5px;margin-bottom:18px;line-height:1.5}\n  .menubtn{display:block;width:100%;text-align:left;background:var(--panel);border:1px solid var(--line);\n    border-radius:13px;padding:13px 16px;margin:9px 0;box-shadow:var(--shadow);cursor:pointer}\n  .menubtn:active{transform:scale(.985)}\n  .menubtn .t{font-size:17px;font-weight:800}\n  .menubtn .d{font-size:12px;color:var(--muted);margin-top:2px;line-height:1.45}\n  .menubtn.primary{border-color:var(--accent)}\n  .menubtn.small{padding:9px 16px}\n  .menubtn.small .t{font-size:14px}\n  #btn-back-menu{flex:0 0 auto;padding:4px 9px;min-height:28px;font-size:12px;font-weight:700;\n    border:1px solid var(--line);border-radius:8px;background:var(--panel2)}\n  /* online screen: only board + essential controls */\n  body[data-screen=\"online\"] #seg-mode,\n  body[data-screen=\"online\"] #seg-diff,\n  body[data-screen=\"online\"] .grouplabel,\n  body[data-screen=\"online\"] #tgl-dots,body[data-screen=\"online\"] #tgl-threat,\n  body[data-screen=\"online\"] #tgl-hint,body[data-screen=\"online\"] #tgl-autoflip,\n  body[data-screen=\"online\"] #tgl-handoff,body[data-screen=\"online\"] #btn-flip,\n  body[data-screen=\"online\"] #btn-hint,\n  body[data-screen=\"online\"] #reviewbar,body[data-screen=\"online\"] #rulesline,\n  body[data-screen=\"online\"] #loadpanel,\n  body[data-screen=\"online\"] #btn-save,body[data-screen=\"online\"] #btn-copy-code,\n  body[data-screen=\"online\"] #btn-load,body[data-screen=\"online\"] #go-undo\n  {display:none!important}\n  body[data-screen=\"online\"] #online-panel{display:block!important}\n  /* vs-computer / local screens: no online panel */\n  body[data-screen=\"play\"] #online-panel,body[data-screen=\"2p\"] #online-panel,\n  body[data-screen=\"spec\"] #online-panel{display:none!important}\n  body[data-screen=\"play\"] #tgl-autoflip,body[data-screen=\"play\"] #tgl-handoff{display:none!important}\n  .sq .condring{position:absolute;inset:3%;border-radius:50%;border:3px dashed rgba(128,60,180,.9);pointer-events:none;z-index:2}\n\n";document.head.appendChild(st);
  var main=document.querySelector("main");
  var tmp=document.createElement("div");tmp.innerHTML="  <div id=\"mainmenu\">\n    <h1>\u265e \u65b0\u7248\u897f\u6d0b\u68cb 10\u00d710</h1>\n    <div class=\"sub\">\u79d8\u5bc6\u4f48\u5c40\u5927\u653b\u52e2\u30fb\u76f2\u53cd\u64ca\u731c\u5fc3<br>\u5b58\u6307\u63ee\u9ede\uff0c\u4e00\u6b21\u6253\u7a7f\u4e00\u7ffc</div>\n    <button class=\"menubtn primary\" id=\"menu-online\" type=\"button\">\n      <div class=\"t\">\ud83c\udf10 \u7dda\u4e0a\u5c0d\u6230</div>\n      <div class=\"d\">\u5efa\u623f\u9593\u62ff 4 \u4f4d\u623f\u865f\uff0c\u628a\u9023\u7d50\u50b3\u7d66\u670b\u53cb\uff0c\u7570\u5730\u958b\u6253</div>\n    </button>\n    <button class=\"menubtn\" id=\"menu-play\" type=\"button\">\n      <div class=\"t\">\ud83e\udd16 \u96fb\u8166\u5c0d\u6230</div>\n      <div class=\"d\">\u7c21\u55ae\uff0f\u666e\u901a\uff0f\u56f0\u96e3\u4e09\u7a2e\u5f37\u5ea6\uff0c\u56f0\u96e3\u6703\u7b97\u4f60\u7684\u76f2\u53cd\u61c9</div>\n    </button>\n    <button class=\"menubtn\" id=\"menu-2p\" type=\"button\">\n      <div class=\"t\">\ud83d\udc65 \u540c\u6a5f\u96d9\u4eba</div>\n      <div class=\"d\">\u540c\u4e00\u53f0\u88dd\u7f6e\u8f2a\u6d41\u4e0b\uff0c\u79d8\u5bc6\u4f48\u5c40\u906e\u7f69\u4ea4\u63a5</div>\n    </button>\n    <button class=\"menubtn small\" id=\"menu-spec\" type=\"button\">\n      <div class=\"t\">\u25b6 \u96fb\u8166\u5c0d\u6253\u89c0\u6230</div>\n      <div class=\"d\">\u770b bot \u4e92\u6253\u7cbe\u9078\u5c0d\u5c40\uff0c\u5148\u611f\u53d7\u7bc0\u594f</div>\n    </button>\n  </div>\n\n";
  main.insertBefore(tmp.firstElementChild,main.firstChild);

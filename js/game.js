@@ -386,6 +386,13 @@ function undoPlanStep(){
   selected=null;selectedMoves=[];hintMove=null;
   render();
 }
+function clearPlanQueue(){
+  if(!planQueue.length)return;
+  planQueue=[];planBoard=cloneBoard(S.board);
+  selected=null;selectedMoves=[];hintMove=null;
+  transientMsg="已清空佈局佇列，重新排";
+  render();
+}
 function confirmPlanning(){
   if(S.phase==="counterPlanning"){
     if(planQueue.length<1){
