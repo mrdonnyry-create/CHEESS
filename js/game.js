@@ -138,11 +138,11 @@ function costDesc(){
 }
 function counterCostDesc(){
   var parts=[];
-  for(var i=1;i<=RULES.counterMax;i++)parts.push(i+"步"+i+"點");
-  return "每步 1 點、首步不免費、上限 "+RULES.counterMax+" 步（"+parts.join("、")+"）";
+  for(var i=1;i<=RULES.counterMax;i++)parts.push(i+"步"+counterCost(i)+"點");
+  return "首步免費、之後每步 1 點、上限 "+RULES.counterMax+" 步（"+parts.join("、")+"）";
 }
 function planLimit(){
-  /* counter pays per step, burst's first step is free */
+  /* burst and counter both have a free first step */
   var pts=S.points[S.planColor||activeColor()];
   return S.phase==="counterPlanning"
     ?maxCounterLen(pts)
@@ -545,10 +545,6 @@ function playerChooseReact(){
 function playerChooseCounter(){
   if(S.phase!=="counterChoice")return;
   var defender=defenderColor();
-  if(S.points[defender]<1){
-    transientMsg="大反擊每步 1 點、首步不免費，需要至少 1 點指揮點（"+colorName(defender)+"有 "+S.points[defender]+" 點），先反應一步吧";
-    render();return;
-  }
   reviewIdx=null;
   S.phase="counterPlanning";S.planColor=defender;
   planBoard=cloneBoard(S.board);
@@ -559,12 +555,10 @@ function playerChooseCounter(){
 /* computer defender: counter if profitable, else blind reaction */
 function computerDefenderDecide(){
   if(S.phase==="over"||!S.burst)return;
-  if(S.points.b>=1){
-    var queue=planCounterQueue(S.board,"b",difficulty,S.points);
-    if(queue&&queue.length){
-      defenderDeclareCounter(queue);
-      return;
-    }
+  var queue=planCounterQueue(S.board,"b",difficulty,S.points);
+  if(queue&&queue.length){
+    defenderDeclareCounter(queue);
+    return;
   }
   burstBanner="電腦選擇反應一步（盲猜）…";
   render();

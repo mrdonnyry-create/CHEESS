@@ -1013,14 +1013,12 @@ function hardRerankBurst(board,color,uniq,opts){
   var reactions=defenderReactionCandidates(board,defender,6);
   var defPoints=opts.points?opts.points[defender]:0;
   var counterQueue=null;
-  if(defPoints>=1){
-    var cplan=planBurstQueue(board,defender,"normal",
-      {minLen:1,allowKingAttacked:true,beam:10,cand:6,counter:true,
-       maxLen:maxCounterLen(defPoints)});
-    if(cplan&&cplan.queue.length&&
-       cplan.profit-counterCost(cplan.queue.length)*70>120)
-      counterQueue=cplan.queue;
-  }
+  var cplan=planBurstQueue(board,defender,"normal",
+    {minLen:1,allowKingAttacked:true,beam:10,cand:6,counter:true,
+     maxLen:maxCounterLen(defPoints)});
+  if(cplan&&cplan.queue.length&&
+     cplan.profit-counterCost(cplan.queue.length)*70>120)
+    counterQueue=cplan.queue;
   /* reaction weights: defender most likely picks their best blind move */
   var weights=reactions.map(function(r,i){
     return Math.exp(-(reactions[0].s-r.s)/160);
@@ -1178,8 +1176,8 @@ function planBurstQueue(board,color,difficulty,opts){
 }
 
 /* Counter-burst （大反擊） decision for a bot defender who cannot see the
-   attacker's queue. Caller checks defender has >=1 command point
-   (counter pays 1 point per step, first step not free; 攻1 lands
+   attacker's queue. Counter first step is free, then 1 point per
+   extra step; 攻1 lands
    before 反1, so a counter cannot stop the first strike).
    Counters when profitable, and also when the king is in burst danger
    and the counter's first step defuses it (block / capture threat /

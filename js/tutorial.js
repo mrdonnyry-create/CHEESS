@@ -185,7 +185,7 @@ var diffs=[
   render:function(el){el.innerHTML='<div class="tut-points">'+
     Array.from({length:8},function(_,i){return '<i class="'+(i<4?"on":"")+'"></i>';}).join("")+
     '</div><div class="tut-hint">存 4 點 = 排滿 5 步大攻勢</div>';}},
- {text:"守方盲選應對：<b>反應一步</b>免費先走一步，然後攻方整套連續執行；或<b>大反擊</b>也秘密排 1–4 步——但反擊<b>每步 1 點、首步不免費</b>（4 步耗 4 點），鎖定後<b>攻1 先落地</b>，再交替反1、攻2、反2…",
+ {text:"守方盲選應對：<b>反應一步</b>免費先走一步，然後攻方整套連續執行；或<b>大反擊</b>也秘密排 1–4 步——反擊和攻勢一樣<b>首步免費、之後每步 1 點</b>（4 步耗 3 點），鎖定後<b>攻1 先落地</b>，再交替反1、攻2、反2…",
   render:function(el){el.innerHTML=boardHtml(
     {"4,2":["q","w"],"2,4":["k","b"],"3,4":["p","b"]},
     {"4,2":"hl","3,4":"hl"})+

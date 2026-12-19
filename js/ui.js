@@ -286,12 +286,10 @@ function render(){
       ?"⚔ "+colorName(S.burst.attacker)+"發動大攻勢！"+colorName(defC)+"要怎麼應對？"
       :"⚔ 電腦發動大攻勢！你要怎麼應對？";
     document.getElementById("counter-desc").textContent=
-      "反應一步免費先走；大反擊可排 1–"+maxCounterLen(S.points[defC])+" 步（每步 1 點），攻1先落地。";
+      "反應一步免費先走；大反擊可排 1–"+maxCounterLen(S.points[defC])+" 步（首步免費），攻1先落地。";
     var cb=document.getElementById("btn-counter-burst");
-    cb.disabled=S.points[defC]<1||!!anim;
-    cb.textContent=S.points[defC]<1
-      ?"大反擊（每步 1 點，只有 "+S.points[defC]+" 點）"
-      :"大反擊（秘密排 1–"+maxCounterLen(S.points[defC])+" 步，每步 1 點）";
+    cb.disabled=!!anim;
+    cb.textContent="大反擊（秘密排 1–"+maxCounterLen(S.points[defC])+" 步，首步免費）";
     document.getElementById("btn-counter-react").disabled=!!anim;
   }else cbar.className="";
 
@@ -446,7 +444,7 @@ boardEl.addEventListener("click",function(ev){
   if(p&&p.c===activeColor()){
     if(planning&&planQueue.length>=planLimit()){
       transientMsg="已排滿 "+planLimit()+" 步（"+
-        (S.phase==="counterPlanning"&&S.points[activeColor()]>RULES.counterMax
+        (S.phase==="counterPlanning"&&S.points[activeColor()]>=RULES.counterMax-1
           ?"大反擊上限 "+RULES.counterMax+" 步":"點數上限")+
         "），按確認或撤一步重排";
       render();return;
@@ -805,7 +803,7 @@ difficulty:difficulty,assistDots:assistDots,
 assistThreat:assistThreat,assistHint:assistHint,
 autoFlip:autoFlip,handoffCover:handoffCover,flipped:flipped,
     rules:{blackStart:RULES.blackStart,costMode:RULES.costMode,
-      counterCostPerStep:1,counterFirstFree:false,attackerFirst:true,
+      counterCostPerStep:1,counterFirstFree:true,attackerFirst:true,
       pointCap:RULES.pointCap,maxQueue:RULES.maxQueue,counterMax:RULES.counterMax},
  state:{
 board:S.board,turnNo:S.turnNo,turnColor:S.turnColor,

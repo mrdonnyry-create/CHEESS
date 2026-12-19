@@ -57,10 +57,9 @@ var RANGE = {r:4,b:4,q:5}; /* sliding range caps */
    queue; pieceMax = times one piece may move inside a queue;
    costMode (burst only): "steps-1" first step free, "steps" 1 point
    per step, "escalating" extra moves cost 1,2,3,4 (5 steps = 10).
-   v7 counter-burst rebalance: countering used to be stronger than
-   attacking (defender moved first, same price), so now the counter
-   pays full price — counterCost(len) = len, first step NOT free —
-   and execution starts with the attacker (see buildBurstSeq).
+   v7 counter-burst rebalance: execution starts with the attacker
+   (see buildBurstSeq). Counter pricing later aligned with burst:
+   counterCost(len) = len-1, first step free.
    v8: counterMax caps the counter queue below the burst cap
    (burst 5 steps, counter 4) so a saved-up offensive always
    out-scales the improvised counter by at least one step. */
@@ -73,8 +72,8 @@ function burstCost(len){
   return len-1;
 }
 function counterCost(len){
-  /* 大反擊：每步 1 點，首步不免費 (1 step = 1, ..., 4 steps = 4) */
-  return len<=0?0:len;
+  /* 大反擊：首步免費，之後每步 1 點 (1 step = 0, ..., 4 steps = 3) */
+  return len<=0?0:len-1;
 }
 function maxQueueLen(points){
   /* longest burst queue affordable with `points` command points */
@@ -83,9 +82,9 @@ function maxQueueLen(points){
   return n;
 }
 function maxCounterLen(points){
-  /* longest counter queue allowed: 1 point per step and at most
-     RULES.counterMax steps (v8 cap, below the 5-step burst cap) */
-  return Math.max(0,Math.min(RULES.counterMax,points||0));
+  /* longest counter queue affordable: first step free, then
+     1 point per extra step, at most RULES.counterMax steps */
+  return Math.min(RULES.counterMax,(points||0)+1);
 }
 /* Execution sequence for a burst. counterLen === null means the
    defender chose the single free reaction: reaction first, then all
