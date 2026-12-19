@@ -1,6 +1,6 @@
 # 新版西洋棋（10×10 戰爭變體）
 
-Ludu 自創的西洋棋變體：秘密大攻勢、盲目防禦、指揮點經濟。線上版：https://new-chess-9z4.pages.dev/
+Ludu 自創的西洋棋變體：秘密大攻勢、盲目防禦、指揮點經濟。線上版：https://cheess.mrdonnyry.workers.dev/
 
 模式：🌐 線上對戰（房號邀請）／🤖 電腦對戰（三難度）／👥 同機雙人／▶ 電腦對打觀戰，另有仿 chess.com 的復盤面板。
 
@@ -36,7 +36,8 @@ Firebase compat SDK（10.14.1）由 gstatic CDN 載入，夾在 `ui.js` 與 `onl
 ## 線上對戰與保密設計
 
 - 後端：Firebase Realtime Database（asia-southeast1）+ 匿名登入，朋友免註冊。
-- 房間結構：`rooms/{房號}/players`（白/黑 uid）、`public`（棋盤公開狀態與階段旗標）、`private/{uid}`（秘密佇列）。
+- 房間結構：`rooms/{房號}/players`（白/黑 uid 鏡像）、`public`（棋盤公開狀態與階段旗標）、`private/{uid}`（秘密佇列）。
+- 每局有 epoch（`public/state.epoch` + 權威座位 `public/state.seats`）：snapshot/phase/action 都帶 epoch，舊局事件一律忽略。再來一局邀請存在 `public/rematch`（不是 action log，刷新/離線回來都看得到）；雙方都同意後以 transaction 單一 starter 完成換色+重置，雙擊/同時接受只會開一局。
 - 秘密大攻勢/大反擊/反應佇列**只寫入自己的 `private/{uid}`**，公開區只有「攻勢已宣告/守方已鎖定」旗標，不含步數、目標，連守方選反應還是反擊都不公開。守方鎖定後雙方才依序揭曉佇列並同步執行。
 - 安全規則見 [`firebase-rules.json`](firebase-rules.json)：房間只有兩位玩家可讀寫公開區，`private` 只有本人能讀寫。注意 RTDB 規則父層 `.read` 會向下繼承，**不要**在房間層給讀取權，否則 private 限制失效。
 - `js/online.js` 裡的 Firebase web config（apiKey 等）是公開前端設定，**不是密碼**，本來就會出現在瀏覽器裡；真正的安全靠上面的規則 + 匿名登入。
