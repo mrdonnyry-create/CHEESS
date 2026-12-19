@@ -70,22 +70,15 @@ function statusInfo(){
   var whiteKD=kingAttacked(board,"w"), blackKD=kingAttacked(board,"b");
   switch(S.phase){
     case "planning":
-      if(kingAttacked(board,activeColor()))return {text:"⚠ 佈局後國王被攻擊！對方可能直接吃王",danger:true};
-      return {text:planQueue.length>=planLimit()
-        ?"秘密佈局已排滿 "+planLimit()+" 步，按「確認發動」"
-        :"秘密佈局中：已排 "+planQueue.length+"/"+RULES.maxQueue+
-          " 步（點數可排 "+planLimit()+" 步），點棋子排下一步",danger:false};
+      if(kingAttacked(board,activeColor()))return {text:"⚠ 國王被攻擊！",danger:true};
+      return {text:"秘密佈局：已排 "+planQueue.length+" 步・可排 "+planLimit()+" 步",danger:false};
     case "counterPlanning":
-      if(kingAttacked(board,activeColor()))return {text:"⚠ 反擊佈局後國王被攻擊！小心被直接吃王",danger:true};
-      return {text:planQueue.length>=planLimit()
-        ?"大反擊已排滿 "+planLimit()+" 步（耗 "+planCost(planQueue.length)+" 點），按「確認大反擊」"
-        :"大反擊佈局中：已排 "+planQueue.length+"/"+planLimit()+
-          " 步・耗 "+planCost(planQueue.length)+" 點（"+counterCostDesc()+"；攻1先落地）",danger:false};
+      if(kingAttacked(board,activeColor()))return {text:"⚠ 國王被攻擊！",danger:true};
+      return {text:"大反擊佈局：已排 "+planQueue.length+" 步・可排 "+planLimit()+" 步・耗 "+planCost(planQueue.length)+" 點",danger:false};
     case "counterChoice":
-      return {text:is2p()?"⚠ "+colorName(S.burst.attacker)+"大攻勢！"+colorName(defenderColor())+"選反應一步或大反擊"
-        :"⚠ 電腦大攻勢！選反應一步或大反擊",danger:true};
+      return {text:"⚠ 大攻勢！選反應或大反擊",danger:true};
     case "playerReaction":
-      return {text:is2p()?"⚠ "+colorName(defenderColor())+"先做一個反應移動":"⚠ 先做一個反應移動",danger:true};
+      return {text:"⚠ 反應一步",danger:true};
     case "playerResponse":
       return {text:"做一個回應移動",danger:whiteKD};
     case "aiDecide":
@@ -105,19 +98,19 @@ function statusInfo(){
       if(is2p()){
         var cur=S.turnColor;
         if(kingAttacked(board,cur))
-          return {text:"⚠ "+colorName(cur)+"國王被攻擊！快救王，不然下一手就被吃掉",danger:true};
+          return {text:"⚠ "+colorName(cur)+"國王被攻擊！",danger:true};
         if(lastEventMsg)return {text:lastEventMsg+" — 輪到"+colorName(cur),danger:true};
         if(kingAttacked(board,opp(cur)))
           return {text:colorName(opp(cur))+"國王被攻擊！輪到"+colorName(cur),danger:false};
         if(!genMoves(S.board,cur,null).length)
           return {text:colorName(cur)+"無棋可走，按「跳過回合」",danger:false};
-        return {text:"輪到"+colorName(cur)+" — 點棋子"+(S.points[cur]>=2?"或發動大攻勢":""),danger:false};
+        return {text:"輪到"+colorName(cur)+(S.points[cur]>=2?"・可排 "+Math.min(RULES.maxQueue,maxQueueLen(S.points[cur]))+" 步攻勢":""),danger:false};
       }
-      if(whiteKD)return {text:"⚠ 國王被攻擊！快救王，不然下一手就被吃掉",danger:true};
+      if(whiteKD)return {text:"⚠ 國王被攻擊！",danger:true};
       if(lastEventMsg)return {text:lastEventMsg+" — 你的回合",danger:true};
       if(blackKD)return {text:"黑王被攻擊！",danger:false};
       if(!genMoves(S.board,"w",null).length)return {text:"你無棋可走，按「跳過回合」",danger:false};
-      return {text:"你的回合 — 點棋子"+(S.points.w>=2?"或發動大攻勢":""),danger:false};
+      return {text:"你的回合"+(S.points.w>=2?"・可排 "+Math.min(RULES.maxQueue,maxQueueLen(S.points.w))+" 步攻勢":""),danger:false};
   }
 }
 
@@ -148,13 +141,9 @@ function queueBarHtml(){
       ?planQueue.map(function(m,i){
           return '<span class="qstep">'+(counter?"反":"攻")+(i+1)+". "+escHtml(m.label)+"</span>";
         }).join("")
-      :"點一隻棋子，再點目標格，排第 1 步";
-    return "<b>"+(is2p()?colorName(activeColor()):"")+(counter?"大反擊佈局":"秘密佈局")+"</b>（對方不知道排什麼；同隻最多動 "+RULES.pieceMax+" 次；紫圈＝預定吃回：可排到自己棋子的格子，對方先吃掉它就吃回來，沒吃則該步失效）<br>"+
-      steps+"<br>已排 "+planQueue.length+"/"+(counter?planLimit():RULES.maxQueue)+" 步，確認後耗 "+cost+
-      " 點（"+(is2p()?colorName(activeColor()):"你")+"有 "+S.points[activeColor()]+" 點）。"+
-      (counter
-        ?"大反擊"+counterCostDesc()+"（大攻勢最多 5 步，反擊最多 "+RULES.counterMax+" 步）。排好按「確認大反擊」：攻方先走攻1，再交替反1、攻2、反2…你排的步數不公開。"
-        :"大攻勢"+costDesc()+"。排好 2–"+RULES.maxQueue+" 步後按「確認發動」；守方若大反擊，也是你的攻1先落地。");
+      :"點棋子排第 1 步";
+    return "<b>"+(counter?"大反擊":"大攻勢")+"佈局</b>・已排 "+planQueue.length+
+      "/"+(counter?planLimit():RULES.maxQueue)+" 步・耗 "+cost+" 點<br>"+steps;
   }
   if(S.phase==="cover")return null; /* secrecy: nothing behind the cover */
   if(S.burst){
@@ -297,9 +286,7 @@ function render(){
       ?"⚔ "+colorName(S.burst.attacker)+"發動大攻勢！"+colorName(defC)+"要怎麼應對？"
       :"⚔ 電腦發動大攻勢！你要怎麼應對？";
     document.getElementById("counter-desc").textContent=
-      "反應一步：免費盲猜移動，守方先走，之後攻方整套連續執行、不能再插手。"+
-      "大反擊：需 ≥1 點（"+(is2p()?colorName(defC):"你")+"有 "+S.points[defC]+" 點），秘密排 1–"+maxCounterLen(S.points[defC])+" 步（上限 "+RULES.counterMax+" 步；"+counterCostDesc()+"），"+
-      "雙方鎖定後攻方先走攻1、再交替反1、攻2、反2…（步數較少時空缺跳過）。兩邊都不知道對方排幾步、打哪。";
+      "反應一步免費先走；大反擊可排 1–"+maxCounterLen(S.points[defC])+" 步（每步 1 點），攻1先落地。";
     var cb=document.getElementById("btn-counter-burst");
     cb.disabled=S.points[defC]<1||!!anim;
     cb.textContent=S.points[defC]<1
