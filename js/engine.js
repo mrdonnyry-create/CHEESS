@@ -302,10 +302,18 @@ function applyOnBoard(board,m,promo){
 /* Adaptive execution of a secretly-queued move. Instead of fizzling
    whenever the board changed, the piece does its best:
    - capture target moved away -> still move to the planned square
-   - sliding path blocked -> stop at farthest reachable square on the
-     planned line ("受阻，停在X")
+   - sliding path blocked by an ENEMY before the destination ->
+     combat coin flip when opts carries a result/seed: success
+     captures the blocker and continues, failure loses the attacker.
+     Own-piece blockers never trigger combat.
    - only truly impossible steps fail, always with a plain reason. */
-function adaptQueued(board,color,m){
+function combatFlip(seed){
+ var h=2166136261,str=String(seed),i;
+ for(i=0;i<str.length;i++){h^=str.charCodeAt(i);h=Math.imul(h,16777619);}
+ h^=h>>>13;h=Math.imul(h,0x5bd1e995);h^=h>>>15;
+ return (h>>>0)%2===0;
+}
+function adaptQueued(board,color,m,opts){
   /* Locate the queued piece by id, not by its planned square: if an
      earlier queued step of the same piece adapted to a different
      square (blocked short, target moved), this step still executes
@@ -389,6 +397,50 @@ function adaptQueued(board,color,m){
       else break;
     }
     return best;
+  }
+  /* Blocked-path combat: a sliding piece whose planned line is
+     blocked by an enemy BEFORE the destination cannot just capture
+     that blocker and stop — it has to fight through. 50/50 coin:
+     success captures the blocker and continues toward the planned
+     destination (or farthest reachable after it); failure loses
+     the attacking piece. Destination captures with a clear path
+     are ordinary legal moves above and never flip. Own blockers
+     never flip. Only execution passes opts; planning/bot
+     validation keeps the old partial-move approximation. */
+  if(opts&&(opts.combatResult!==undefined||opts.combatSeed!==undefined)&&
+     (p.t==="r"||p.t==="b"||p.t==="q")){
+    var targets=[[m.tr,m.tc]];
+    if(dr0||dc0)targets.push([m.tr+dr0,m.tc+dc0]);
+    for(var ti=0;ti<targets.length;ti++){
+      var tr2=targets[ti][0],tc2=targets[ti][1];
+      if(!inB(tr2,tc2))continue;
+      var dr2=tr2-cur.r,dc2=tc2-cur.c;
+      var steps2=Math.max(Math.abs(dr2),Math.abs(dc2));
+      if(steps2<=1||!(dr2===0||dc2===0||Math.abs(dr2)===Math.abs(dc2)))continue;
+      if(p.t==="r"&&dr2&&dc2)continue;
+      if(p.t==="b"&&!(dr2&&dc2))continue;
+      var sr2=dr2===0?0:dr2/Math.abs(dr2),sc2=dc2===0?0:dc2/Math.abs(dc2);
+      var blocker=null;
+      for(var s2=1;s2<steps2;s2++){
+        var q2=board[idx(cur.r+sr2*s2,cur.c+sc2*s2)];
+        if(q2){if(q2.c!==color)blocker={p:q2,r:cur.r+sr2*s2,c:cur.c+sc2*s2};break;}
+      }
+      if(!blocker)continue;
+      var success=opts.combatResult!==undefined?!!opts.combatResult:
+        combatFlip(opts.combatSeed);
+      var combat={success:success,
+        attacker:{t:p.t,c:p.c,id:p.id,r:cur.r,col:cur.c},
+        blocker:{t:blocker.p.t,c:blocker.p.c,id:blocker.p.id,r:blocker.r,col:blocker.c}};
+      if(!success)return {ok:true,combat:combat,move:null,
+        note:"擋路戰鬥失敗，"+NAMES[p.t]+"被"+NAMES[blocker.p.t]+"吃掉"};
+      var after=cloneBoard(board);after[idx(blocker.r,blocker.c)]=null;
+      var cont=adaptQueued(after,color,m);
+      var finalMove=cont.ok?cont.move:{fr:cur.r,fc:cur.c,tr:blocker.r,tc:blocker.c};
+      return {ok:true,combat:combat,move:finalMove,
+        note:"擋路戰鬥成功，吃掉擋路的"+NAMES[blocker.p.t]+
+          (finalMove.tr===tr2&&finalMove.tc===tc2?"，繼續走到原定格子":
+           "，停在"+coord(finalMove.tr,finalMove.tc))};
+    }
   }
   var best=partialToward(m.tr,m.tc);
   if(!best&&(dr0||dc0))best=partialToward(m.tr+dr0,m.tc+dc0);

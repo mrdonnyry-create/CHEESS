@@ -416,6 +416,8 @@ function startExecution(phase){
     Always recompute both costs from the revealed queues. */
  b.cost=burstCost(b.queue.length);
  b.counter=normArr(phase.defQueue);b.defType=phase.defType;
+ if(phase.combatFlips)b.combatFlips={
+   atk:normArr(phase.combatFlips.atk),def:normArr(phase.combatFlips.def)};
  b.counterCost=(phase.defType==="counter")?counterCost(b.counter.length):0;
  /* authoritative post-exchange points (each side computed its own
     from its pre-exchange points; carried in the execute phase) */
@@ -486,9 +488,13 @@ function onPhase(phase){
       :Math.max(0,S.points[phase.attacker]-burstCost(normArr(phase.queue).length));
     /* defender is authoritative for its own post-cost points */
     ptsAfter[O.my]=Math.max(0,S.points[O.my]-defCost);
+    /* combat flips generated once at reveal and carried in the
+       execute phase, so both clients flip identically */
+    var flips={atk:normArr(phase.queue).map(function(){return Math.random()<0.5;}),
+               def:dq.map(function(){return Math.random()<0.5;})};
     var exec={kind:"execute",epoch:O.gameId,attacker:phase.attacker,id:phase.id,
       queue:cleanRTDB(normArr(phase.queue)),defType:priv.defType,
-      defQueue:cleanRTDB(dq),pointsAfter:ptsAfter,
+      defQueue:cleanRTDB(dq),pointsAfter:ptsAfter,combatFlips:flips,
       by:O.uid,ts:Date.now()};
     return roomPath("public/phase").set(exec).then(function(){startExecution(exec);});
   }).catch(function(e){omsg("執行同步失敗："+e.message,true);});

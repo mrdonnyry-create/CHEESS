@@ -162,7 +162,12 @@ function genLiveEvent(){
   }
   var color2=item.side==="atk"?live.attacker:defender;
   var m=(item.side==="atk"?live.queue:live.counter)[item.i];
-  var adapted=adaptQueued(S.board,color2,m);
+  var adapted=adaptQueued(S.board,color2,m,{combatResult:rand()<0.5});
+  if(adapted.combat){
+    return {k:"combat",counter:item.side==="def",c:color2,step:item.i,
+      prefix:item.prefix,combat:adapted.combat,move:adapted.move,
+      note:adapted.note,turn:live.turnNo};
+  }
   if(!adapted.ok){
     return {k:"fail",counter:item.side==="def",c:color2,step:item.i,
       fr:m.fr,fc:m.fc,tr:m.tr,tc:m.tc,reason:adapted.reason,turn:live.turnNo};
@@ -213,6 +218,48 @@ function applySpecEvent(ev,done){
       "，這步跳過。";
     spec.commentClass="hot";
     render();done();return;
+  }
+  if(ev.k==="combat"){
+    if(spec.burst){
+      spec.burst.revealed.push(ev.prefix+" 擋路戰鬥"+(ev.combat.success?"成功":"失敗"));
+      if(ev.counter)spec.burst.counterDone++;else spec.burst.atkDone++;
+    }
+    spec.comment="🪙 "+ev.prefix+"擋路戰鬥："+(ev.combat.success?
+      "成功，吃掉擋路的"+NAMES[ev.combat.blocker.t]+"繼續前進":
+      "失敗，"+NAMES[ev.combat.attacker.t]+"被吃掉");
+    spec.commentClass="hot";render();
+    showCombatFlip(ev.combat,function(){
+      if(ev.combat.success){
+        var blk=S.board[idx(ev.combat.blocker.r,ev.combat.blocker.col)];
+        if(blk&&blk.id===ev.combat.blocker.id){
+          S.board[idx(ev.combat.blocker.r,ev.combat.blocker.col)]=null;
+          S.capturedBy[ev.c].push(blk.t);
+        }
+        doMove(ev.c,ev.move,ev.prefix,function(){
+          if(ev.combat.blocker.t==="k"&&S.phase!=="over"){
+            S.winner=ev.c;S.winReason=colorName(ev.c)+"在擋路戰鬥中吃掉了國王";
+            S.phase="over";render();
+          }
+          done();
+        },ev.note);
+      }else{
+        var atk=S.board[idx(ev.combat.attacker.r,ev.combat.attacker.col)];
+        if(atk&&atk.id===ev.combat.attacker.id){
+          S.board[idx(ev.combat.attacker.r,ev.combat.attacker.col)]=null;
+          S.capturedBy[opp(ev.c)].push(atk.t);
+        }
+        logLine(ev.prefix+" "+(ev.c==="w"?"白":"黑")+NAMES[ev.combat.attacker.t]+
+          " 擋路戰鬥失敗，被"+NAMES[ev.combat.blocker.t]+"吃掉",true,
+          {fr:ev.combat.attacker.r,fc:ev.combat.attacker.col,
+           tr:ev.combat.blocker.r,tc:ev.combat.blocker.col},true);
+        if(ev.combat.attacker.t==="k"){
+          S.winner=opp(ev.c);S.winReason=colorName(opp(ev.c))+"在擋路戰鬥中吃掉了國王";
+          S.phase="over";
+        }
+        render();done();
+      }
+    });
+    return;
   }
   if(ev.k==="skip"){
     if(!ev.prefix)S.points[ev.c]=Math.min(RULES.pointCap,S.points[ev.c]+1);
