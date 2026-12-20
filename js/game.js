@@ -515,20 +515,34 @@ function buildSeq(){
     (b.counter||[]).forEach(function(){b.combatFlips.def.push(rand()<0.5);});
   }
 }
-/* Cinematic blocked-path combat sequence:
-   1) attacker slides up to the blocker and they face off (no coin yet)
-   2) tension pause, then a thick 3D coin (real edge wall, king
-      embossed on the gold face = success, queen on the black face =
-      failure, no characters) tosses from the encounter point: fast
-      rise growing toward viewer, slow-motion hang at the apex, fall
-      and land bounce. BOTH pieces stay visible the whole toss.
-   3) coin lands, brief result reveal, only THEN the losing piece
-      vanishes instantly (no fade/shatter), result pause, cb() lets
-      the winner continue / step end.
-   The attacker physically moves to the encounter square first, so a
-   win continues from there and a loss removes it from there.
-   Result is predetermined (synced online); only timing is local. */
-var COMBAT_TIMING={slide:560,tension:380,coin:2400,reveal:380,result:780};
+/* Cinematic blocked-path combat cut-in (Ludu's design):
+   1) attacker slides up to the blocker on the board
+   2) cut-in: board blurs/dims, both pieces appear as LARGE sprites
+      facing off on the board (no backdrop card), tension pause with
+      idle anticipation lean
+   3) thick 3D coin (gold king = success, black queen = failure)
+      tosses between them, slow-motion hang at the apex
+   4) coin lands, result reveal, pause
+   5) background turns red, both sprites become pure black
+      silhouettes, they DASH through each other swapping sides with
+      speed lines; a slash arc / 刀痕 cuts across the loser, impact
+      flash + shake
+   6) freeze back-to-back, slash line still visible (blank pause =
+      tension)
+   7) loser splits into two halves along the slash and topples away;
+      winner returns to normal colour, unharmed; pause
+   8) overlay clears / board unblurs, ONLY THEN is the loser removed
+      from the board; after a beat cb() lets the winner continue to
+      its destination (or the step ends).
+   Result is predetermined (synced online); only timing is local, and
+   both clients run the same sequence. */
+var COMBAT_TIMING={slide:560,faceoff:550,coin:1750,reveal:350,
+  dash:430,freeze:520,split:700,clear:320,result:260};
+function combatMs(key){
+  if(!reducedMotion)return COMBAT_TIMING[key];
+  return {slide:60,faceoff:120,coin:350,reveal:120,dash:90,
+    freeze:140,split:180,clear:90,result:80}[key];
+}
 /* Embossed chess-piece emblem for a coin face: highlight layer offset
    under a darker relief layer, reusing the board piece silhouettes.
    Gold face = king (success), black face = queen (failure). */
@@ -551,6 +565,18 @@ function coinHtml(){
     '<div class="cf-face cf-gold">'+coinEmblem("k")+'</div>'+
     '<div class="cf-face cf-black">'+coinEmblem("q")+'</div></div>';
 }
+/* Large cut-in sprite. The loser is built from two clipped halves
+   (diagonal cut matching the slash line) so it can split apart;
+   the winner is one whole sprite. Halves stay hidden until split. */
+function combatFighterHtml(piece,side,isLoser){
+  var svg=pieceSvg(piece.t,piece.c);
+  var inner=isLoser
+    ?'<div class="cf-half cf-half-top">'+svg+'</div>'+
+     '<div class="cf-half cf-half-bot">'+svg+'</div>'
+    :'<div class="cf-whole">'+svg+'</div>';
+  return '<div class="cf-fighter '+side+(isLoser?" loser":" winner")+'">'+
+    '<div class="cf-sprite">'+inner+'</div></div>';
+}
 function showCombatFlip(combat,cb){
   var tok=gameToken;
   var dr=Math.sign(combat.blocker.r-combat.attacker.r),
@@ -565,64 +591,170 @@ function showCombatFlip(combat,cb){
   burstBanner="⚔ "+NAMES[combat.attacker.t]+"衝向擋路的"+NAMES[combat.blocker.t]+"…";
   /* noHide: this lock must not hide the attacker at the encounter
      square (render hides anim destinations mid-slide) — both pieces
-     stay on the board until the coin lands and the loser vanishes */
+     stay on the board until the cut-in clears and the loser is
+     removed */
   var hold={tr:encR,tc:encC,label:burstBanner,noHide:true};
-  function stageCoin(){
+  function stageCutin(){
     if(tok!==gameToken)return;
     anim=hold; /* input stays locked through the whole sequence */
     burstBanner="⚔ 對峙！翻硬幣決鬥…";
     render();
     var layer=document.getElementById("animlayer");
-    var e=dispRC(encR,encC), b=dispRC(combat.blocker.r,combat.blocker.col);
-    var mx=((e.c+b.c)/2*10+5), my=((e.r+b.r)/2*10+5);
+    /* attacker sprite on the left, blocker on the right; the loser
+       (known from the synced flip) gets the two-half sprite */
     layer.innerHTML=
-      '<div class="cf-ring" style="left:'+(e.c*10)+'%;top:'+(e.r*10)+'%"></div>'+
-      '<div class="cf-ring foe" style="left:'+(b.c*10)+'%;top:'+(b.r*10)+'%"></div>'+
-      '<div class="cf-stage" style="left:'+mx+'%;top:'+my+'%">'+
-      '<div class="cf-shadow"></div>'+
-      coinHtml()+'</div>'+
-      '<div class="cf-banner" style="left:'+mx+'%;top:'+my+'%"></div>';
+      '<div class="cf-cutin">'+
+        '<div class="cf-speedlines"></div>'+
+        combatFighterHtml(combat.attacker,"atk",!combat.success)+
+        combatFighterHtml(combat.blocker,"def",combat.success)+
+        '<div class="cf-slash"></div>'+
+        '<div class="cf-flash"></div>'+
+        '<div class="cf-stage"><div class="cf-shadow"></div>'+
+          coinHtml()+'</div>'+
+        '<div class="cf-banner"></div>'+
+      '</div>';
+    var cutin=layer.querySelector(".cf-cutin");
+    var atkEl=layer.querySelector(".cf-fighter.atk");
+    var defEl=layer.querySelector(".cf-fighter.def");
+    var loserEl=combat.success?defEl:atkEl;
+    var winnerEl=combat.success?atkEl:defEl;
     var coin=layer.querySelector(".cf-coin3d");
     var shadow=layer.querySelector(".cf-shadow");
     var banner=layer.querySelector(".cf-banner");
-    /* success ends gold-face up (whole turns), failure black-face up */
-    var endRot=combat.success?1800:1980;
-    var coinMs=reducedMotion?350:COMBAT_TIMING.coin;
-    if(coin&&coin.animate&&!reducedMotion){
-      coin.animate([
-        {transform:"translate(-50%,-50%) translateY(0) scale(.55) rotateX(0deg)",offset:0},
-        /* fast rise, growing toward viewer */
-        {transform:"translate(-50%,-50%) translateY(-190%) scale(1.55) rotateX(900deg)",offset:.24,easing:"cubic-bezier(.2,.7,.3,1)"},
-        /* slow-motion apex: hangs, turns slowly, biggest */
-        {transform:"translate(-50%,-50%) translateY(-215%) scale(1.85) rotateX(1170deg)",offset:.58,easing:"cubic-bezier(.4,0,.6,1)"},
-        {transform:"translate(-50%,-50%) translateY(-205%) scale(1.8) rotateX(1350deg)",offset:.72,easing:"cubic-bezier(.6,0,.9,.4)"},
-        /* fall accelerates, lands */
-        {transform:"translate(-50%,-50%) translateY(0) scale(1.05) rotateX("+(endRot-40)+"deg)",offset:.9,easing:"cubic-bezier(.7,0,1,.6)"},
-        {transform:"translate(-50%,-58%) scale(1.12) rotateX("+endRot+"deg)",offset:.96},
-        {transform:"translate(-50%,-50%) scale(1.08) rotateX("+endRot+"deg)",offset:1}
-      ],{duration:coinMs,easing:"linear",fill:"forwards"});
-      shadow.animate([
-        {transform:"translate(-50%,0) scale(1)",opacity:.45,offset:0},
-        {transform:"translate(-50%,0) scale(.45)",opacity:.18,offset:.3},
-        {transform:"translate(-50%,0) scale(.4)",opacity:.15,offset:.72},
-        {transform:"translate(-50%,0) scale(1.05)",opacity:.5,offset:.9},
-        {transform:"translate(-50%,0) scale(1)",opacity:.45,offset:1}
-      ],{duration:coinMs,easing:"linear",fill:"forwards"});
-    }else if(coin){
-      coin.style.transform="translate(-50%,-50%) scale(1.1) rotateX("+endRot+"deg)";
-    }
+    var slash=layer.querySelector(".cf-slash");
+    var flash=layer.querySelector(".cf-flash");
+    var speed=layer.querySelector(".cf-speedlines");
+    /* cut-in fades in over the blurred board, face-off pause, then
+       the coin tosses between the sprites */
+    requestAnimationFrame(function(){cutin.classList.add("show");});
     later(function(){
       if(tok!==gameToken)return;
-      /* coin has LANDED: reveal the result first while both pieces
-         are still standing there, brief beat, and only then does
-         the losing piece vanish instantly (no fade/shatter). The
-         caller's removal is id-guarded, so no double-count. */
-      banner.textContent=combat.success?"⚔ 成功！":"💀 失敗…";
-      banner.className="cf-banner show "+(combat.success?"win":"lose");
-      burstBanner="🪙 擋路戰鬥："+(combat.success?
-        "成功！吃掉擋路的"+NAMES[combat.blocker.t]:
-        "失敗，"+NAMES[combat.attacker.t]+"被吃掉");
-      render();
+      var endRot=combat.success?1800:1980;
+      var coinMs=combatMs("coin");
+      if(coin&&coin.animate&&!reducedMotion){
+        coin.animate([
+          {transform:"translate(-50%,-50%) translateY(0) scale(.55) rotateX(0deg)",offset:0},
+          /* fast rise, growing toward viewer */
+          {transform:"translate(-50%,-50%) translateY(-190%) scale(1.55) rotateX(900deg)",offset:.24,easing:"cubic-bezier(.2,.7,.3,1)"},
+          /* slow-motion apex: hangs, turns slowly, biggest */
+          {transform:"translate(-50%,-50%) translateY(-215%) scale(1.85) rotateX(1170deg)",offset:.58,easing:"cubic-bezier(.4,0,.6,1)"},
+          {transform:"translate(-50%,-50%) translateY(-205%) scale(1.8) rotateX(1350deg)",offset:.72,easing:"cubic-bezier(.6,0,.9,.4)"},
+          /* fall accelerates, lands */
+          {transform:"translate(-50%,-50%) translateY(0) scale(1.05) rotateX("+(endRot-40)+"deg)",offset:.9,easing:"cubic-bezier(.7,0,1,.6)"},
+          {transform:"translate(-50%,-58%) scale(1.12) rotateX("+endRot+"deg)",offset:.96},
+          {transform:"translate(-50%,-50%) scale(1.08) rotateX("+endRot+"deg)",offset:1}
+        ],{duration:coinMs,easing:"linear",fill:"forwards"});
+        shadow.animate([
+          {transform:"translate(-50%,0) scale(1)",opacity:.45,offset:0},
+          {transform:"translate(-50%,0) scale(.45)",opacity:.18,offset:.3},
+          {transform:"translate(-50%,0) scale(.4)",opacity:.15,offset:.72},
+          {transform:"translate(-50%,0) scale(1.05)",opacity:.5,offset:.9},
+          {transform:"translate(-50%,0) scale(1)",opacity:.45,offset:1}
+        ],{duration:coinMs,easing:"linear",fill:"forwards"});
+      }else if(coin){
+        coin.style.transform="translate(-50%,-50%) scale(1.1) rotateX("+endRot+"deg)";
+      }
+      later(function(){
+        if(tok!==gameToken)return;
+        /* coin LANDED: reveal result, both sprites still standing */
+        banner.textContent=combat.success?"⚔ 成功！":"💀 失敗…";
+        banner.className="cf-banner show "+(combat.success?"win":"lose");
+        burstBanner="🪙 擋路戰鬥："+(combat.success?
+          "成功！吃掉擋路的"+NAMES[combat.blocker.t]:
+          "失敗，"+NAMES[combat.attacker.t]+"被吃掉");
+        render();
+        later(function(){dashPhase();},combatMs("reveal"));
+      },coinMs);
+    },combatMs("faceoff"));
+
+    /* red silhouette dash: swap sides through each other */
+    function dashPhase(){
+      if(tok!==gameToken)return;
+      cutin.classList.add("red");
+      banner.classList.remove("show");
+      var stage=layer.querySelector(".cf-stage");
+      if(stage)stage.classList.add("gone");
+      var dashMs=combatMs("dash");
+      /* pixel distance between the two sprite slots */
+      var dx=defEl.offsetLeft-atkEl.offsetLeft;
+      function dash(el,dir){
+        if(!el.animate||reducedMotion){
+          el.style.transform="translateX("+(dir*dx)+"px)";
+          return;
+        }
+        el.animate([
+          {transform:"translateX(0) translateY(0) scale(1)",offset:0},
+          /* crouch/anticipation, then explode through */
+          {transform:"translateX("+(-dir*dx*.06)+"px) translateY(2%) scale(.96)",offset:.22,easing:"cubic-bezier(.5,0,.8,.4)"},
+          {transform:"translateX("+(dir*dx*.55)+"px) translateY(-6%) scale(1.04)",offset:.62,easing:"cubic-bezier(.2,.8,.3,1)"},
+          {transform:"translateX("+(dir*dx)+"px) translateY(0) scale(1)",offset:1}
+        ],{duration:dashMs,easing:"linear",fill:"forwards"});
+      }
+      dash(atkEl,1);dash(defEl,-1);
+      if(speed&&speed.animate&&!reducedMotion){
+        speed.animate([
+          {opacity:0,transform:"translateX(4%)"},
+          {opacity:.85,offset:.35},
+          {opacity:0,transform:"translateX(-4%)"}
+        ],{duration:dashMs,easing:"linear",fill:"forwards"});
+      }
+      /* impact at the crossing: slash across the loser (who ends on
+         the opposite slot), flash, shake */
+      later(function(){
+        if(tok!==gameToken)return;
+        var loserLeft=combat.success?atkEl.offsetLeft:defEl.offsetLeft;
+        var w=loserEl.offsetWidth;
+        slash.style.left=(loserLeft+w/2)+"px";
+        slash.classList.add("show");
+        if(flash&&flash.animate&&!reducedMotion){
+          flash.animate([{opacity:.9},{opacity:0}],
+            {duration:260,easing:"ease-out",fill:"forwards"});
+        }
+        if(cutin.animate&&!reducedMotion){
+          cutin.animate([
+            {transform:"translate(0,0)"},
+            {transform:"translate(-.7cqw,.4cqw)"},
+            {transform:"translate(.6cqw,-.3cqw)"},
+            {transform:"translate(-.3cqw,.2cqw)"},
+            {transform:"translate(0,0)"}
+          ],{duration:300,easing:"ease-out"});
+        }
+      },Math.round(dashMs*.58));
+      /* freeze back-to-back, slash visible — blank pause */
+      later(function(){splitPhase();},dashMs+combatMs("freeze"));
+    }
+
+    /* loser splits along the slash and topples; winner unharmed */
+    function splitPhase(){
+      if(tok!==gameToken)return;
+      cutin.classList.remove("red");
+      winnerEl.classList.add("restored");
+      loserEl.classList.add("split");
+      slash.classList.add("fade");
+      var top=loserEl.querySelector(".cf-half-top");
+      var bot=loserEl.querySelector(".cf-half-bot");
+      var splitMs=combatMs("split");
+      if(top&&top.animate&&!reducedMotion){
+        top.animate([
+          {transform:"translate(0,0) rotate(0deg)",opacity:1,offset:0},
+          {transform:"translate(-3cqw,-2.4cqw) rotate(-14deg)",opacity:1,offset:.45},
+          {transform:"translate(-6cqw,7cqw) rotate(-52deg)",opacity:0,offset:1}
+        ],{duration:splitMs,easing:"cubic-bezier(.3,.6,.5,1)",fill:"forwards"});
+        bot.animate([
+          {transform:"translate(0,0) rotate(0deg)",opacity:1,offset:0},
+          {transform:"translate(2.6cqw,1.6cqw) rotate(10deg)",opacity:1,offset:.45},
+          {transform:"translate(5.4cqw,9cqw) rotate(38deg)",opacity:0,offset:1}
+        ],{duration:splitMs,easing:"cubic-bezier(.3,.6,.5,1)",fill:"forwards"});
+      }else if(top){
+        top.style.opacity="0";bot.style.opacity="0";
+      }
+      later(function(){clearPhase();},splitMs);
+    }
+
+    /* overlay clears / unblurs; only now remove the board loser */
+    function clearPhase(){
+      if(tok!==gameToken)return;
+      cutin.classList.remove("show");
       later(function(){
         if(tok!==gameToken)return;
         var loser=combat.success?
@@ -634,26 +766,23 @@ function showCombatFlip(combat,cb){
           S.board[idx(loser.r,loser.c)]=null;
           S.capturedBy[loser.by].push(lp.t);
         }
+        layer.innerHTML="";
+        if(anim===hold)anim=null;
         render();
-        /* result pause: let it sink in before anything moves again */
-        later(function(){
-          if(tok!==gameToken)return;
-          layer.innerHTML="";
-          if(anim===hold)anim=null;
-          cb();
-        },reducedMotion?250:COMBAT_TIMING.result);
-      },reducedMotion?120:COMBAT_TIMING.reveal);
-    },coinMs);
+        /* beat before the winner continues / next step */
+        later(function(){if(tok===gameToken)cb();},combatMs("result"));
+      },combatMs("clear"));
+    }
   }
   if(reducedMotion||(encR===combat.attacker.r&&encC===combat.attacker.col)){
     anim=hold;render();
-    later(stageCoin,reducedMotion?60:COMBAT_TIMING.tension);
+    later(stageCutin,combatMs("slide")>200?200:combatMs("slide"));
   }else{
     animateMove({fr:combat.attacker.r,fc:combat.attacker.col,tr:encR,tc:encC,
       type:combat.attacker.t,color:combat.attacker.c,dur:COMBAT_TIMING.slide,
       label:burstBanner},function(){
         anim=hold;render();
-        later(stageCoin,COMBAT_TIMING.tension);
+        later(stageCutin,120);
       });
   }
 }
