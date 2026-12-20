@@ -309,7 +309,7 @@ function applyOnBoard(board,m,promo){
    - only truly impossible steps fail, always with a plain reason. */
 /* Blocked-path combat odds (attacker win %, Ludu-approved matrix):
    stronger attacker / weaker blocker = higher chance. The king is
-   a weak fighter — a slider reaching him wins 85% (15% miracle).
+   a weak fighter — a slider reaching him wins 95% (5% miracle).
    Elite pawn （精兵） blocks at the knight/bishop tier. Single
    source of truth: execution, cut-in UI, bot EV and docs all read
    this table through combatOdds(). */
@@ -320,7 +320,7 @@ var COMBAT_ODDS={
   b:{b:45,r:50,q:55},
   r:{b:35,r:40,q:45},
   q:{b:25,r:30,q:40},
-  k:{b:85,r:85,q:85}
+  k:{b:95,r:95,q:95}
 };
 function combatOdds(attackerType,blockerType){
   var row=COMBAT_ODDS[blockerType];
