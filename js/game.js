@@ -519,8 +519,11 @@ function buildSeq(){
    1) attacker slides up to the blocker and they face off (no coin yet)
    2) tension pause, then a 3D coin tosses from the encounter point:
       fast rise growing toward viewer, slow-motion hang at the apex,
-      fall and land bounce showing 勝/敗
-   3) result pause, only then cb() lets the winner continue / step end.
+      fall and land bounce showing its gold face (success) or black
+      face (failure) — minted pattern only, no characters on the coin
+   3) the losing piece vanishes instantly at the result moment (no
+      fade/shatter), result pause, only then cb() lets the winner
+      continue / step end.
    The attacker physically moves to the encounter square first, so a
    win continues from there and a loss removes it from there.
    Result is predetermined (synced online); only timing is local. */
@@ -551,13 +554,13 @@ function showCombatFlip(combat,cb){
       '<div class="cf-ring foe" style="left:'+(b.c*10)+'%;top:'+(b.r*10)+'%"></div>'+
       '<div class="cf-stage" style="left:'+mx+'%;top:'+my+'%">'+
       '<div class="cf-shadow"></div>'+
-      '<div class="cf-coin3d"><div class="cf-face cf-win">勝</div>'+
-      '<div class="cf-face cf-lose">敗</div></div></div>'+
+      '<div class="cf-coin3d"><div class="cf-face cf-gold"></div>'+
+      '<div class="cf-face cf-black"></div></div></div>'+
       '<div class="cf-banner" style="left:'+mx+'%;top:'+my+'%"></div>';
     var coin=layer.querySelector(".cf-coin3d");
     var shadow=layer.querySelector(".cf-shadow");
     var banner=layer.querySelector(".cf-banner");
-    /* win ends on front face (whole turns), lose on back face */
+    /* success ends gold-face up (whole turns), failure black-face up */
     var endRot=combat.success?1800:1980;
     var coinMs=reducedMotion?350:COMBAT_TIMING.coin;
     if(coin&&coin.animate&&!reducedMotion){
@@ -585,6 +588,18 @@ function showCombatFlip(combat,cb){
     }
     later(function(){
       if(tok!==gameToken)return;
+      /* losing piece vanishes instantly, right at the result moment —
+         no fade/shatter; the caller's removal is id-guarded, so it
+         will not double-count the capture after the result pause */
+      var loser=combat.success?
+        {r:combat.blocker.r,c:combat.blocker.col,id:combat.blocker.id,
+         by:combat.attacker.c}:
+        {r:encR,c:encC,id:combat.attacker.id,by:combat.blocker.c};
+      var lp=S.board[idx(loser.r,loser.c)];
+      if(lp&&lp.id===loser.id){
+        S.board[idx(loser.r,loser.c)]=null;
+        S.capturedBy[loser.by].push(lp.t);
+      }
       banner.textContent=combat.success?"⚔ 成功！":"💀 失敗…";
       banner.className="cf-banner show "+(combat.success?"win":"lose");
       burstBanner="🪙 擋路戰鬥："+(combat.success?
