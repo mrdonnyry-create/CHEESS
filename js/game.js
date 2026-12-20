@@ -517,17 +517,40 @@ function buildSeq(){
 }
 /* Cinematic blocked-path combat sequence:
    1) attacker slides up to the blocker and they face off (no coin yet)
-   2) tension pause, then a 3D coin tosses from the encounter point:
-      fast rise growing toward viewer, slow-motion hang at the apex,
-      fall and land bounce showing its gold face (success) or black
-      face (failure) — minted pattern only, no characters on the coin
-   3) the losing piece vanishes instantly at the result moment (no
-      fade/shatter), result pause, only then cb() lets the winner
-      continue / step end.
+   2) tension pause, then a thick 3D coin (real edge wall, king
+      embossed on the gold face = success, queen on the black face =
+      failure, no characters) tosses from the encounter point: fast
+      rise growing toward viewer, slow-motion hang at the apex, fall
+      and land bounce. BOTH pieces stay visible the whole toss.
+   3) coin lands, brief result reveal, only THEN the losing piece
+      vanishes instantly (no fade/shatter), result pause, cb() lets
+      the winner continue / step end.
    The attacker physically moves to the encounter square first, so a
    win continues from there and a loss removes it from there.
    Result is predetermined (synced online); only timing is local. */
-var COMBAT_TIMING={slide:560,tension:380,coin:2400,result:780};
+var COMBAT_TIMING={slide:560,tension:380,coin:2400,reveal:380,result:780};
+/* Embossed chess-piece emblem for a coin face: highlight layer offset
+   under a darker relief layer, reusing the board piece silhouettes.
+   Gold face = king (success), black face = queen (failure). */
+function coinEmblem(type){
+  var shape=PIECE_PATHS[type]+
+    '<rect x="11" y="37" width="23" height="3.6" rx="1.6"/>';
+  return '<span class="cf-emblem"><svg viewBox="0 0 45 45" aria-hidden="true">'+
+    '<g class="cf-emb-hi" transform="translate(.8,.9)">'+shape+'</g>'+
+    '<g class="cf-emb-main">'+shape+'</g></svg></span>';
+}
+/* Thick coin: two faces offset in Z plus a reeded edge wall built
+   from tangent segments around the rim, so the side is visibly
+   solid while it flips — not a flat disc. */
+function coinHtml(){
+  var edge="",i,SEG=40;
+  for(i=0;i<SEG;i++)
+    edge+='<i class="cf-edge" style="transform:rotateZ('+(i*360/SEG)+
+      'deg) translateY(-4.38cqw) rotateX(90deg)"></i>';
+  return '<div class="cf-coin3d">'+edge+
+    '<div class="cf-face cf-gold">'+coinEmblem("k")+'</div>'+
+    '<div class="cf-face cf-black">'+coinEmblem("q")+'</div></div>';
+}
 function showCombatFlip(combat,cb){
   var tok=gameToken;
   var dr=Math.sign(combat.blocker.r-combat.attacker.r),
@@ -540,7 +563,10 @@ function showCombatFlip(combat,cb){
     S.board[idx(encR,encC)]=atk;
   }
   burstBanner="⚔ "+NAMES[combat.attacker.t]+"衝向擋路的"+NAMES[combat.blocker.t]+"…";
-  var hold={tr:encR,tc:encC,label:burstBanner};
+  /* noHide: this lock must not hide the attacker at the encounter
+     square (render hides anim destinations mid-slide) — both pieces
+     stay on the board until the coin lands and the loser vanishes */
+  var hold={tr:encR,tc:encC,label:burstBanner,noHide:true};
   function stageCoin(){
     if(tok!==gameToken)return;
     anim=hold; /* input stays locked through the whole sequence */
@@ -554,8 +580,7 @@ function showCombatFlip(combat,cb){
       '<div class="cf-ring foe" style="left:'+(b.c*10)+'%;top:'+(b.r*10)+'%"></div>'+
       '<div class="cf-stage" style="left:'+mx+'%;top:'+my+'%">'+
       '<div class="cf-shadow"></div>'+
-      '<div class="cf-coin3d"><div class="cf-face cf-gold"></div>'+
-      '<div class="cf-face cf-black"></div></div></div>'+
+      coinHtml()+'</div>'+
       '<div class="cf-banner" style="left:'+mx+'%;top:'+my+'%"></div>';
     var coin=layer.querySelector(".cf-coin3d");
     var shadow=layer.querySelector(".cf-shadow");
@@ -588,31 +613,36 @@ function showCombatFlip(combat,cb){
     }
     later(function(){
       if(tok!==gameToken)return;
-      /* losing piece vanishes instantly, right at the result moment —
-         no fade/shatter; the caller's removal is id-guarded, so it
-         will not double-count the capture after the result pause */
-      var loser=combat.success?
-        {r:combat.blocker.r,c:combat.blocker.col,id:combat.blocker.id,
-         by:combat.attacker.c}:
-        {r:encR,c:encC,id:combat.attacker.id,by:combat.blocker.c};
-      var lp=S.board[idx(loser.r,loser.c)];
-      if(lp&&lp.id===loser.id){
-        S.board[idx(loser.r,loser.c)]=null;
-        S.capturedBy[loser.by].push(lp.t);
-      }
+      /* coin has LANDED: reveal the result first while both pieces
+         are still standing there, brief beat, and only then does
+         the losing piece vanish instantly (no fade/shatter). The
+         caller's removal is id-guarded, so no double-count. */
       banner.textContent=combat.success?"⚔ 成功！":"💀 失敗…";
       banner.className="cf-banner show "+(combat.success?"win":"lose");
       burstBanner="🪙 擋路戰鬥："+(combat.success?
         "成功！吃掉擋路的"+NAMES[combat.blocker.t]:
         "失敗，"+NAMES[combat.attacker.t]+"被吃掉");
       render();
-      /* result pause: let it sink in before anything moves again */
       later(function(){
         if(tok!==gameToken)return;
-        layer.innerHTML="";
-        if(anim===hold)anim=null;
-        cb();
-      },reducedMotion?250:COMBAT_TIMING.result);
+        var loser=combat.success?
+          {r:combat.blocker.r,c:combat.blocker.col,id:combat.blocker.id,
+           by:combat.attacker.c}:
+          {r:encR,c:encC,id:combat.attacker.id,by:combat.blocker.c};
+        var lp=S.board[idx(loser.r,loser.c)];
+        if(lp&&lp.id===loser.id){
+          S.board[idx(loser.r,loser.c)]=null;
+          S.capturedBy[loser.by].push(lp.t);
+        }
+        render();
+        /* result pause: let it sink in before anything moves again */
+        later(function(){
+          if(tok!==gameToken)return;
+          layer.innerHTML="";
+          if(anim===hold)anim=null;
+          cb();
+        },reducedMotion?250:COMBAT_TIMING.result);
+      },reducedMotion?120:COMBAT_TIMING.reveal);
     },coinMs);
   }
   if(reducedMotion||(encR===combat.attacker.r&&encC===combat.attacker.col)){

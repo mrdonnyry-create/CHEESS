@@ -248,11 +248,22 @@
   .cf-coin3d{position:absolute;left:0;top:0;width:9cqw;height:9cqw;
     transform-style:preserve-3d;will-change:transform;
     transform:translate(-50%,-50%)}
-  /* minted coin faces: engraved radial rays + concentric rings +
-     embossed center motif, no characters. Gold = success, black =
-     failure. Layered gradients fake the relief; ::before is the
-     raised inner rim, ::after the center diamond/star motif. */
+  /* thick coin: faces sit ±.575cqw in Z with a reeded edge wall of
+     tangent segments between them, so flipping shows a solid rim.
+     Faces: engraved radial rays + concentric rings + embossed chess
+     piece (gold king = success, black queen = failure), no
+     characters. ::before is the raised inner rim. */
+  .cf-edge{position:absolute;left:50%;top:50%;width:.82cqw;height:1.15cqw;
+    margin:-.575cqw 0 0 -.41cqw;pointer-events:none;
+    background:
+      repeating-linear-gradient(90deg,rgba(0,0,0,.38) 0 .09cqw,
+        rgba(255,240,190,.34) .09cqw .18cqw),
+      linear-gradient(180deg,#8a6410,#f2c94c 22%,#a87b06 48%,
+        #3a3d46 72%,#0c0d10);
+    box-shadow:inset 0 .12cqw .18cqw rgba(255,246,200,.7),
+      inset 0 -.12cqw .18cqw rgba(0,0,0,.8)}
   .cf-face{position:absolute;inset:0;border-radius:50%;
+    transform:translateZ(.575cqw);
     backface-visibility:hidden;-webkit-backface-visibility:hidden;
     background:
       radial-gradient(circle at 35% 28%,rgba(255,246,200,.95),
@@ -278,14 +289,19 @@
         rgba(122,82,0,.28) 0deg 4deg,rgba(255,236,160,.24) 4deg 8deg),
       radial-gradient(circle at 40% 34%,rgba(255,240,180,.85),
         rgba(242,201,76,.35) 60%,rgba(154,109,5,.45))}
-  .cf-face::after{content:"";position:absolute;left:50%;top:50%;
-    width:34%;height:34%;transform:translate(-50%,-50%) rotate(45deg);
-    background:linear-gradient(135deg,#fff3bd,#e8b93a 55%,#a87b06);
-    border:.28cqw solid rgba(122,82,0,.75);border-radius:12%;
-    box-shadow:inset 0 .2cqw .35cqw rgba(255,252,225,.9),
-      inset 0 -.25cqw .4cqw rgba(90,58,0,.65),
-      0 .2cqw .45cqw rgba(90,58,0,.5)}
-  .cf-face.cf-black{transform:rotateX(180deg);
+  /* embossed king/queen relief at the coin center */
+  .cf-emblem{position:absolute;left:50%;top:50%;width:64%;height:64%;
+    transform:translate(-50%,-50%);pointer-events:none}
+  .cf-emblem svg{width:100%;height:100%;display:block;
+    filter:drop-shadow(0 .16cqw .22cqw rgba(90,58,0,.55))}
+  .cf-emblem .cf-emb-hi{fill:rgba(255,248,205,.85)}
+  .cf-emblem .cf-emb-main{fill:#b8860b;stroke:rgba(101,67,0,.85);
+    stroke-width:1.1;stroke-linejoin:round}
+  .cf-black .cf-emblem svg{filter:drop-shadow(0 .16cqw .22cqw rgba(0,0,0,.9))}
+  .cf-black .cf-emblem .cf-emb-hi{fill:rgba(205,213,232,.5)}
+  .cf-black .cf-emblem .cf-emb-main{fill:#43464f;
+    stroke:rgba(190,198,218,.55)}
+  .cf-face.cf-black{transform:rotateX(180deg) translateZ(.575cqw);
     background:
       radial-gradient(circle at 35% 28%,rgba(210,215,230,.5),
         rgba(140,148,168,.14) 34%,rgba(0,0,0,0) 55%),
@@ -309,12 +325,6 @@
         rgba(0,0,0,.5) 0deg 4deg,rgba(190,198,218,.13) 4deg 8deg),
       radial-gradient(circle at 40% 34%,rgba(120,128,148,.55),
         rgba(35,36,42,.4) 60%,rgba(0,0,0,.65))}
-  .cf-face.cf-black::after{
-    background:linear-gradient(135deg,#6a6f7d,#26272e 55%,#050607);
-    border-color:rgba(200,208,228,.4);
-    box-shadow:inset 0 .2cqw .35cqw rgba(220,228,245,.45),
-      inset 0 -.25cqw .4cqw rgba(0,0,0,.95),
-      0 .2cqw .45cqw rgba(0,0,0,.8)}
   .cf-banner{position:absolute;z-index:10;pointer-events:none;white-space:nowrap;
     transform:translate(-50%,-340%) scale(.6);opacity:0;
     font-size:4.2cqw;font-weight:900;padding:.6cqw 2.2cqw;border-radius:2cqw;

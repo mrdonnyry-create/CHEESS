@@ -226,7 +226,10 @@ function render(){
     if(dc===0)inner+='<span class="coord">'+(N-r)+"</span>";
     else if(dr===N-1)inner+='<span class="coord">'+"abcdefghij"[c]+"</span>";
     if(p){
-      var hideDest=anim&&anim.tr===r&&anim.tc===c&&reviewIdx===null;
+      /* noHide: combat face-off lock — both pieces must stay visible
+         through the whole coin toss, only the loser vanishes after
+         the coin lands */
+      var hideDest=anim&&!anim.noHide&&anim.tr===r&&anim.tc===c&&reviewIdx===null;
       inner+=pieceHtml(p.t,p.c,hideDest);
     }
     if(assistDots&&moveTargets[idx(r,c)]){
