@@ -783,7 +783,7 @@ return "player"; /* turn handoff / draw offer: resume at the turn */
 return S.phase;
 }
 function logText(){
- var head="【新版西洋棋 10×10】"+
+ var head="【密令棋局】"+
 (mode==="spec"?"電腦對打觀戰":mode==="online"?"線上對戰":is2p()?"白方 vs 黑方（同機雙人）"
 :"白方（你）vs 電腦（"+difficultyName(difficulty)+"）")+
 "・第 "+S.turnNo+" 回合"+
@@ -1045,7 +1045,7 @@ document.getElementById("btn-save").addEventListener("click",function(){
     {type:"application/json"});
   var a=document.createElement("a");
   a.href=URL.createObjectURL(blob);
-  a.download="新版西洋棋-第"+S.turnNo+"回合存檔.json";
+  a.download="密令棋局-第"+S.turnNo+"回合存檔.json";
   document.body.appendChild(a);
   a.click();
   setTimeout(function(){
