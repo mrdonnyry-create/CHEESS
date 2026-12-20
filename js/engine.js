@@ -399,16 +399,22 @@ function adaptQueued(board,color,m,opts){
     return best;
   }
   /* Blocked-path combat: a sliding piece whose planned line is
-     blocked by an enemy BEFORE the destination cannot just capture
-     that blocker and stop — it has to fight through. 50/50 coin:
-     success captures the blocker and continues toward the planned
-     destination (or farthest reachable after it); failure loses
-     the attacking piece. Destination captures with a clear path
-     are ordinary legal moves above and never flip. Own blockers
-     never flip. Only execution passes opts; planning/bot
-     validation keeps the old partial-move approximation. */
-  if(opts&&(opts.combatResult!==undefined||opts.combatSeed!==undefined)&&
-     (p.t==="r"||p.t==="b"||p.t==="q")){
+     blocked by enemies BEFORE the destination fights through them
+     ONE AT A TIME in path order. Each blocker gets its own 50/50
+     coin: success captures that blocker and the slide continues to
+     the next blocker (new coin); failure loses the attacking piece
+     and the step ends. An own piece anywhere on the path stops the
+     slide at the farthest reachable square before it (no coin),
+     even after earlier battles are won. A destination capture with
+     a clear path after the battles is an ordinary capture (no
+     coin). Capturing a king blocker ends the game immediately —
+     no further blockers are fought. Only execution passes opts;
+     planning/bot validation keeps the partial-move approximation.
+     Coin results come from opts.combatResults[battleIndex], falling
+     back to a deterministic per-battle seed so both online clients
+     flip identically even for legacy single-boolean phases. */
+  if(opts&&(opts.combatResults!==undefined||opts.combatResult!==undefined||
+      opts.combatSeed!==undefined)&&(p.t==="r"||p.t==="b"||p.t==="q")){
     var targets=[[m.tr,m.tc]];
     if(dr0||dc0)targets.push([m.tr+dr0,m.tc+dc0]);
     for(var ti=0;ti<targets.length;ti++){
@@ -416,30 +422,59 @@ function adaptQueued(board,color,m,opts){
       if(!inB(tr2,tc2))continue;
       var dr2=tr2-cur.r,dc2=tc2-cur.c;
       var steps2=Math.max(Math.abs(dr2),Math.abs(dc2));
-      if(steps2<=1||!(dr2===0||dc2===0||Math.abs(dr2)===Math.abs(dc2)))continue;
+      if(steps2<=1||steps2>RANGE[p.t]||
+         !(dr2===0||dc2===0||Math.abs(dr2)===Math.abs(dc2)))continue;
       if(p.t==="r"&&dr2&&dc2)continue;
       if(p.t==="b"&&!(dr2&&dc2))continue;
       var sr2=dr2===0?0:dr2/Math.abs(dr2),sc2=dc2===0?0:dc2/Math.abs(dc2);
-      var blocker=null;
-      for(var s2=1;s2<steps2;s2++){
-        var q2=board[idx(cur.r+sr2*s2,cur.c+sc2*s2)];
-        if(q2){if(q2.c!==color)blocker={p:q2,r:cur.r+sr2*s2,c:cur.c+sc2*s2};break;}
+      function firstOnPath(bd){
+        for(var s2=1;s2<steps2;s2++){
+          var q2=bd[idx(cur.r+sr2*s2,cur.c+sc2*s2)];
+          if(q2)return {p:q2,r:cur.r+sr2*s2,c:cur.c+sc2*s2};
+        }
+        return null;
       }
-      if(!blocker)continue;
-      var success=opts.combatResult!==undefined?!!opts.combatResult:
-        combatFlip(opts.combatSeed);
-      var combat={success:success,
-        attacker:{t:p.t,c:p.c,id:p.id,r:cur.r,col:cur.c},
-        blocker:{t:blocker.p.t,c:blocker.p.c,id:blocker.p.id,r:blocker.r,col:blocker.c}};
-      if(!success)return {ok:true,combat:combat,move:null,
-        note:"擋路戰鬥失敗，"+NAMES[p.t]+"被"+NAMES[blocker.p.t]+"吃掉"};
-      var after=cloneBoard(board);after[idx(blocker.r,blocker.c)]=null;
-      var cont=adaptQueued(after,color,m);
-      var finalMove=cont.ok?cont.move:{fr:cur.r,fc:cur.c,tr:blocker.r,tc:blocker.c};
-      return {ok:true,combat:combat,move:finalMove,
-        note:"擋路戰鬥成功，吃掉擋路的"+NAMES[blocker.p.t]+
-          (finalMove.tr===tr2&&finalMove.tc===tc2?"，繼續走到原定格子":
-           "，停在"+coord(finalMove.tr,finalMove.tc))};
+      var first=firstOnPath(board);
+      if(!first||first.p.c===color)continue; /* clear or own-blocked */
+      var sim=cloneBoard(board),combats=[],notes=[];
+      var atkR=cur.r,atkC=cur.c,finalR=null,finalC=null,kingDown=false;
+      while(true){
+        var blk=firstOnPath(sim);
+        if(!blk){
+          var dq=sim[idx(tr2,tc2)];
+          if(dq&&dq.c===color){finalR=tr2-sr2;finalC=tc2-sc2;}
+          else{finalR=tr2;finalC=tc2;}
+          break;
+        }
+        if(blk.p.c===color){finalR=blk.r-sr2;finalC=blk.c-sc2;break;}
+        var bi=combats.length;
+        var success;
+        if(opts.combatResults&&opts.combatResults[bi]!==undefined)
+          success=!!opts.combatResults[bi];
+        else if(bi===0&&opts.combatResult!==undefined)
+          success=!!opts.combatResult;
+        else success=combatFlip((opts.combatSeed!==undefined?
+          opts.combatSeed:"combat")+"|battle|"+bi+"|"+blk.p.id);
+        var combat={success:success,index:bi,
+          attacker:{t:p.t,c:p.c,id:p.id,r:atkR,col:atkC},
+          blocker:{t:blk.p.t,c:blk.p.c,id:blk.p.id,r:blk.r,col:blk.c}};
+        combats.push(combat);
+        if(!success){
+          notes.push("擋路戰鬥失敗，"+NAMES[p.t]+"被"+NAMES[blk.p.t]+"吃掉");
+          return {ok:true,combat:combats[0],combats:combats,move:null,
+            note:notes.join("；")};
+        }
+        notes.push("擋路戰鬥成功，吃掉擋路的"+NAMES[blk.p.t]);
+        sim[idx(blk.r,blk.c)]=null;
+        atkR=blk.r-sr2;atkC=blk.c-sc2;
+        if(blk.p.t==="k"){kingDown=true;finalR=blk.r;finalC=blk.c;break;}
+      }
+      var finalMove={fr:cur.r,fc:cur.c,tr:finalR,tc:finalC};
+      if(!kingDown)
+        notes.push(finalR===tr2&&finalC===tc2?"繼續走到原定格子":
+          "停在"+coord(finalR,finalC));
+      return {ok:true,combat:combats[0],combats:combats,move:finalMove,
+        kingCapture:kingDown,note:notes.join("，")};
     }
   }
   var best=partialToward(m.tr,m.tc);

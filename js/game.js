@@ -508,11 +508,14 @@ function buildSeq(){
   /* both queues locked blind, no replanning; see buildBurstSeq */
   b.seq=buildBurstSeq(b.queue.length,b.counter?b.counter.length:null);
   b.seqIdx=0;
-  /* combat flips decided once per queued step at lock time */
+  /* combat flips decided once at lock time: per queued step an
+     array of per-battle results (a slide can meet up to 4 blockers
+     before its destination within the queen's range of 5) */
   if(!b.combatFlips){
     b.combatFlips={atk:[],def:[]};
-    b.queue.forEach(function(){b.combatFlips.atk.push(rand()<0.5);});
-    (b.counter||[]).forEach(function(){b.combatFlips.def.push(rand()<0.5);});
+    function stepFlips(){var a=[],i;for(i=0;i<4;i++)a.push(rand()<0.5);return a;}
+    b.queue.forEach(function(){b.combatFlips.atk.push(stepFlips());});
+    (b.counter||[]).forEach(function(){b.combatFlips.def.push(stepFlips());});
   }
 }
 /* Cinematic blocked-path combat cut-in (Ludu's design):
@@ -883,9 +886,16 @@ function executeQueuedStep(item,color,m){
   if(S.phase==="over"||!S.burst)return;
   var b=S.burst;
   var flips=b.combatFlips&&b.combatFlips[item.side];
-  var flip=flips&&flips[item.i]!==undefined?flips[item.i]:
-    combatFlip((b.id||"burst")+"|"+item.side+"|"+item.i+"|"+m.pieceId);
-  var adapted=adaptQueued(S.board,color,m,{combatResult:flip});
+  var stepFlips=flips?flips[item.i]:undefined;
+  /* normalize: new phases carry an array per step; legacy phases a
+     single boolean; Firebase may return nested arrays as objects */
+  if(stepFlips&&typeof stepFlips==="object"&&!Array.isArray(stepFlips))
+    stepFlips=Object.keys(stepFlips).sort(function(x,y){return x-y;})
+      .map(function(k){return stepFlips[k];});
+  var adapted=adaptQueued(S.board,color,m,{
+    combatResults:Array.isArray(stepFlips)?stepFlips:undefined,
+    combatResult:typeof stepFlips==="boolean"?stepFlips:undefined,
+    combatSeed:(b.id||"burst")+"|"+item.side+"|"+item.i+"|"+m.pieceId});
   if(!adapted.ok){
     if(item.side==="atk")b.results[item.i]="fail";else b.counterResults[item.i]="fail";
     logLine(item.prefix+"失效："+adapted.reason,true,m,true);
@@ -896,53 +906,68 @@ function executeQueuedStep(item,color,m){
     later(nextSeqStep,1050);
     return;
   }
-  if(adapted.combat){
-    var combat=adapted.combat;
-    showCombatFlip(combat,function(){
-      if(!S.burst)return;
-      if(!combat.success){
-        var atk=S.board[idx(combat.encR,combat.encC)];
-        if(atk&&atk.id===combat.attacker.id){
-          S.board[idx(combat.encR,combat.encC)]=null;
-          S.capturedBy[opp(color)].push(atk.t);
+  if(adapted.combats&&adapted.combats.length){
+    /* sequential battles: one blocker at a time, in path order.
+       Each cut-in must fully clear before the next slide/coin, so
+       animations never overlap; the loser of each battle is removed
+       exactly once by showCombatFlip's clear phase. */
+    var combats=adapted.combats;
+    (function runBattle(ci){
+      var combat=combats[ci];
+      showCombatFlip(combat,function(){
+        if(!S.burst)return;
+        if(!combat.success){
+          var atk=S.board[idx(combat.encR,combat.encC)];
+          if(atk&&atk.id===combat.attacker.id){
+            S.board[idx(combat.encR,combat.encC)]=null;
+            S.capturedBy[opp(color)].push(atk.t);
+          }
+          if(item.side==="atk")b.results[item.i]="fail";
+          else b.counterResults[item.i]="fail";
+          var failText=item.prefix+" "+(color==="w"?"白":"黑")+NAMES[combat.attacker.t]+
+            (ci?" 連贏"+ci+"場後":"")+"擋路戰鬥失敗，被"+NAMES[combat.blocker.t]+"吃掉";
+          logLine(failText,true,{fr:combat.attacker.r,fc:combat.attacker.col,
+            tr:combat.blocker.r,tc:combat.blocker.col},true);
+          if(combat.attacker.t==="k"){
+            S.winner=opp(color);
+            S.winReason=colorName(opp(color))+"在擋路戰鬥中吃掉了"+
+              colorName(color)+"的國王";
+            S.phase="over";
+          }
+          burstBanner="🪙 "+item.prefix+"戰鬥失敗："+NAMES[combat.attacker.t]+"被吃掉";
+          render();
+          if(S.phase!=="over")later(nextSeqStep,350);
+          return;
         }
-        if(item.side==="atk")b.results[item.i]="fail";
-        else b.counterResults[item.i]="fail";
-        var failText=item.prefix+" "+(color==="w"?"白":"黑")+NAMES[combat.attacker.t]+
-          " 擋路戰鬥失敗，被"+NAMES[combat.blocker.t]+"吃掉";
-        logLine(failText,true,{fr:combat.attacker.r,fc:combat.attacker.col,
-          tr:combat.blocker.r,tc:combat.blocker.col},true);
-        if(combat.attacker.t==="k"){
-          S.winner=opp(color);
-          S.winReason=colorName(opp(color))+"在擋路戰鬥中吃掉了"+
-            colorName(color)+"的國王";
-          S.phase="over";
+        var blk=S.board[idx(combat.blocker.r,combat.blocker.col)];
+        if(blk&&blk.id===combat.blocker.id){
+          S.board[idx(combat.blocker.r,combat.blocker.col)]=null;
+          S.capturedBy[color].push(blk.t);
         }
-        burstBanner="🪙 "+item.prefix+"戰鬥失敗："+NAMES[combat.attacker.t]+"被吃掉";
-        render();
-        if(S.phase!=="over")later(nextSeqStep,350);
-        return;
-      }
-      var blk=S.board[idx(combat.blocker.r,combat.blocker.col)];
-      if(blk&&blk.id===combat.blocker.id){
-        S.board[idx(combat.blocker.r,combat.blocker.col)]=null;
-        S.capturedBy[color].push(blk.t);
-      }
-      var contMove={fr:combat.encR,fc:combat.encC,tr:adapted.move.tr,tc:adapted.move.tc};
-      doMove(color,contMove,item.prefix,function(){
-        if(item.side==="atk")b.results[item.i]="done";
-        else b.counterResults[item.i]="done";
-        burstBanner=item.prefix+"完成："+S.log[S.log.length-1].text;
-        render();
-        if(S.phase!=="over")later(nextSeqStep,260);
-      },adapted.note);
-      if(combat.blocker.t==="k"&&S.phase!=="over"){
-        S.winner=color;
-        S.winReason=colorName(color)+"在擋路戰鬥中吃掉了"+
-          colorName(opp(color))+"的國王";
-        S.phase="over";render();
-      }
-    });
+        if(ci+1<combats.length){
+          burstBanner="⚔ 贏了！前方還有擋路的"+
+            NAMES[combats[ci+1].blocker.t]+"，繼續衝…";
+          render();
+          later(function(){runBattle(ci+1);},300);
+          return;
+        }
+        var contMove={fr:combat.encR,fc:combat.encC,
+          tr:adapted.move.tr,tc:adapted.move.tc};
+        doMove(color,contMove,item.prefix,function(){
+          if(item.side==="atk")b.results[item.i]="done";
+          else b.counterResults[item.i]="done";
+          burstBanner=item.prefix+"完成："+S.log[S.log.length-1].text;
+          render();
+          if(S.phase!=="over")later(nextSeqStep,260);
+        },adapted.note);
+        if(combat.blocker.t==="k"&&S.phase!=="over"){
+          S.winner=color;
+          S.winReason=colorName(color)+"在擋路戰鬥中吃掉了"+
+            colorName(opp(color))+"的國王";
+          S.phase="over";render();
+        }
+      });
+    })(0);
     return;
   }
   doMove(color,adapted.move,item.prefix,function(){
