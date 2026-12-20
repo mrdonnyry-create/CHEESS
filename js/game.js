@@ -179,7 +179,7 @@ function animateMove(info,cb){
   var from=dispRC(info.fr,info.fc), to=dispRC(info.tr,info.tc);
   var dx=to.c-from.c, dy=to.r-from.r;
   var dist=Math.max(Math.abs(dx),Math.abs(dy));
-  var dur=info.knight?430:Math.min(480,300+dist*45);
+  var dur=info.dur||(info.knight?430:Math.min(480,300+dist*45));
   var html="";
   if(info.capturedType){
     html+='<div class="anim-ghost" style="left:'+(to.c*10)+'%;top:'+(to.r*10)+'%">'+
@@ -515,22 +515,102 @@ function buildSeq(){
     (b.counter||[]).forEach(function(){b.combatFlips.def.push(rand()<0.5);});
   }
 }
+/* Cinematic blocked-path combat sequence:
+   1) attacker slides up to the blocker and they face off (no coin yet)
+   2) tension pause, then a 3D coin tosses from the encounter point:
+      fast rise growing toward viewer, slow-motion hang at the apex,
+      fall and land bounce showing 勝/敗
+   3) result pause, only then cb() lets the winner continue / step end.
+   The attacker physically moves to the encounter square first, so a
+   win continues from there and a loss removes it from there.
+   Result is predetermined (synced online); only timing is local. */
+var COMBAT_TIMING={slide:560,tension:380,coin:2400,result:780};
 function showCombatFlip(combat,cb){
-  var wrap=document.getElementById("boardwrap");
-  var old=document.getElementById("combatflip");if(old)old.remove();
-  var el=document.createElement("div");el.id="combatflip";
-  el.setAttribute("role","status");
-  el.innerHTML='<div class="cf-card"><div class="cf-title">⚔ 擋路戰鬥</div>'+
-    '<div class="cf-row"><span class="cf-piece">'+pieceSvg(combat.attacker.t,combat.attacker.c)+
-    '<small>'+(combat.attacker.c==="w"?"白":"黑")+NAMES[combat.attacker.t]+'</small></span>'+
-    '<span class="cf-coin '+(combat.success?"win":"lose")+'">🪙</span>'+
-    '<span class="cf-piece">'+pieceSvg(combat.blocker.t,combat.blocker.c)+
-    '<small>'+(combat.blocker.c==="w"?"白":"黑")+NAMES[combat.blocker.t]+'</small></span></div>'+
-    '<div class="cf-result">'+(combat.success?"成功！吃掉擋路者，繼續前進":"失敗！進攻棋子被吃掉")+'</div></div>';
-  wrap.appendChild(el);
-  burstBanner="⚔ 擋路戰鬥翻硬幣："+(combat.success?"成功":"失敗");
-  render();
-  later(function(){el.remove();cb();},1150);
+  var tok=gameToken;
+  var dr=Math.sign(combat.blocker.r-combat.attacker.r),
+      dc=Math.sign(combat.blocker.col-combat.attacker.col);
+  var encR=combat.blocker.r-dr, encC=combat.blocker.col-dc;
+  combat.encR=encR;combat.encC=encC;
+  var atk=S.board[idx(combat.attacker.r,combat.attacker.col)];
+  if(atk&&atk.id===combat.attacker.id&&(encR!==combat.attacker.r||encC!==combat.attacker.col)){
+    S.board[idx(combat.attacker.r,combat.attacker.col)]=null;
+    S.board[idx(encR,encC)]=atk;
+  }
+  burstBanner="⚔ "+NAMES[combat.attacker.t]+"衝向擋路的"+NAMES[combat.blocker.t]+"…";
+  var hold={tr:encR,tc:encC,label:burstBanner};
+  function stageCoin(){
+    if(tok!==gameToken)return;
+    anim=hold; /* input stays locked through the whole sequence */
+    burstBanner="⚔ 對峙！翻硬幣決鬥…";
+    render();
+    var layer=document.getElementById("animlayer");
+    var e=dispRC(encR,encC), b=dispRC(combat.blocker.r,combat.blocker.col);
+    var mx=((e.c+b.c)/2*10+5), my=((e.r+b.r)/2*10+5);
+    layer.innerHTML=
+      '<div class="cf-ring" style="left:'+(e.c*10)+'%;top:'+(e.r*10)+'%"></div>'+
+      '<div class="cf-ring foe" style="left:'+(b.c*10)+'%;top:'+(b.r*10)+'%"></div>'+
+      '<div class="cf-stage" style="left:'+mx+'%;top:'+my+'%">'+
+      '<div class="cf-shadow"></div>'+
+      '<div class="cf-coin3d"><div class="cf-face cf-win">勝</div>'+
+      '<div class="cf-face cf-lose">敗</div></div></div>'+
+      '<div class="cf-banner" style="left:'+mx+'%;top:'+my+'%"></div>';
+    var coin=layer.querySelector(".cf-coin3d");
+    var shadow=layer.querySelector(".cf-shadow");
+    var banner=layer.querySelector(".cf-banner");
+    /* win ends on front face (whole turns), lose on back face */
+    var endRot=combat.success?1800:1980;
+    var coinMs=reducedMotion?350:COMBAT_TIMING.coin;
+    if(coin&&coin.animate&&!reducedMotion){
+      coin.animate([
+        {transform:"translate(-50%,-50%) translateY(0) scale(.55) rotateX(0deg)",offset:0},
+        /* fast rise, growing toward viewer */
+        {transform:"translate(-50%,-50%) translateY(-190%) scale(1.55) rotateX(900deg)",offset:.24,easing:"cubic-bezier(.2,.7,.3,1)"},
+        /* slow-motion apex: hangs, turns slowly, biggest */
+        {transform:"translate(-50%,-50%) translateY(-215%) scale(1.85) rotateX(1170deg)",offset:.58,easing:"cubic-bezier(.4,0,.6,1)"},
+        {transform:"translate(-50%,-50%) translateY(-205%) scale(1.8) rotateX(1350deg)",offset:.72,easing:"cubic-bezier(.6,0,.9,.4)"},
+        /* fall accelerates, lands */
+        {transform:"translate(-50%,-50%) translateY(0) scale(1.05) rotateX("+(endRot-40)+"deg)",offset:.9,easing:"cubic-bezier(.7,0,1,.6)"},
+        {transform:"translate(-50%,-58%) scale(1.12) rotateX("+endRot+"deg)",offset:.96},
+        {transform:"translate(-50%,-50%) scale(1.08) rotateX("+endRot+"deg)",offset:1}
+      ],{duration:coinMs,easing:"linear",fill:"forwards"});
+      shadow.animate([
+        {transform:"translate(-50%,0) scale(1)",opacity:.45,offset:0},
+        {transform:"translate(-50%,0) scale(.45)",opacity:.18,offset:.3},
+        {transform:"translate(-50%,0) scale(.4)",opacity:.15,offset:.72},
+        {transform:"translate(-50%,0) scale(1.05)",opacity:.5,offset:.9},
+        {transform:"translate(-50%,0) scale(1)",opacity:.45,offset:1}
+      ],{duration:coinMs,easing:"linear",fill:"forwards"});
+    }else if(coin){
+      coin.style.transform="translate(-50%,-50%) scale(1.1) rotateX("+endRot+"deg)";
+    }
+    later(function(){
+      if(tok!==gameToken)return;
+      banner.textContent=combat.success?"⚔ 成功！":"💀 失敗…";
+      banner.className="cf-banner show "+(combat.success?"win":"lose");
+      burstBanner="🪙 擋路戰鬥："+(combat.success?
+        "成功！吃掉擋路的"+NAMES[combat.blocker.t]:
+        "失敗，"+NAMES[combat.attacker.t]+"被吃掉");
+      render();
+      /* result pause: let it sink in before anything moves again */
+      later(function(){
+        if(tok!==gameToken)return;
+        layer.innerHTML="";
+        if(anim===hold)anim=null;
+        cb();
+      },reducedMotion?250:COMBAT_TIMING.result);
+    },coinMs);
+  }
+  if(reducedMotion||(encR===combat.attacker.r&&encC===combat.attacker.col)){
+    anim=hold;render();
+    later(stageCoin,reducedMotion?60:COMBAT_TIMING.tension);
+  }else{
+    animateMove({fr:combat.attacker.r,fc:combat.attacker.col,tr:encR,tc:encC,
+      type:combat.attacker.t,color:combat.attacker.c,dur:COMBAT_TIMING.slide,
+      label:burstBanner},function(){
+        anim=hold;render();
+        later(stageCoin,COMBAT_TIMING.tension);
+      });
+  }
 }
 function defenderChooseReact(){
   buildSeq();
@@ -647,9 +727,9 @@ function executeQueuedStep(item,color,m){
     showCombatFlip(combat,function(){
       if(!S.burst)return;
       if(!combat.success){
-        var atk=S.board[idx(combat.attacker.r,combat.attacker.col)];
+        var atk=S.board[idx(combat.encR,combat.encC)];
         if(atk&&atk.id===combat.attacker.id){
-          S.board[idx(combat.attacker.r,combat.attacker.col)]=null;
+          S.board[idx(combat.encR,combat.encC)]=null;
           S.capturedBy[opp(color)].push(atk.t);
         }
         if(item.side==="atk")b.results[item.i]="fail";
@@ -674,7 +754,8 @@ function executeQueuedStep(item,color,m){
         S.board[idx(combat.blocker.r,combat.blocker.col)]=null;
         S.capturedBy[color].push(blk.t);
       }
-      doMove(color,adapted.move,item.prefix,function(){
+      var contMove={fr:combat.encR,fc:combat.encC,tr:adapted.move.tr,tc:adapted.move.tc};
+      doMove(color,contMove,item.prefix,function(){
         if(item.side==="atk")b.results[item.i]="done";
         else b.counterResults[item.i]="done";
         burstBanner=item.prefix+"完成："+S.log[S.log.length-1].text;

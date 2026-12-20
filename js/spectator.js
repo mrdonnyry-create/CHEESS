@@ -235,7 +235,7 @@ function applySpecEvent(ev,done){
           S.board[idx(ev.combat.blocker.r,ev.combat.blocker.col)]=null;
           S.capturedBy[ev.c].push(blk.t);
         }
-        doMove(ev.c,ev.move,ev.prefix,function(){
+        doMove(ev.c,{fr:ev.combat.encR,fc:ev.combat.encC,tr:ev.move.tr,tc:ev.move.tc},ev.prefix,function(){
           if(ev.combat.blocker.t==="k"&&S.phase!=="over"){
             S.winner=ev.c;S.winReason=colorName(ev.c)+"在擋路戰鬥中吃掉了國王";
             S.phase="over";render();
@@ -243,9 +243,9 @@ function applySpecEvent(ev,done){
           done();
         },ev.note);
       }else{
-        var atk=S.board[idx(ev.combat.attacker.r,ev.combat.attacker.col)];
+        var atk=S.board[idx(ev.combat.encR,ev.combat.encC)];
         if(atk&&atk.id===ev.combat.attacker.id){
-          S.board[idx(ev.combat.attacker.r,ev.combat.attacker.col)]=null;
+          S.board[idx(ev.combat.encR,ev.combat.encC)]=null;
           S.capturedBy[opp(ev.c)].push(atk.t);
         }
         logLine(ev.prefix+" "+(ev.c==="w"?"白":"黑")+NAMES[ev.combat.attacker.t]+
