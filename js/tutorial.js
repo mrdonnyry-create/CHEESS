@@ -261,7 +261,7 @@ if(menu){
    tip.innerHTML='<div class="t">👋 第一次玩？先看教學</div>'+
      '<div class="d">Muse 教練帶你搞懂規則，玩過西洋棋的也有速成版</div>';
    tip.addEventListener("click",window.openTutorial);
-   menu.insertBefore(tip,menu.children[2]||null);
+   menu.insertBefore(tip,document.getElementById("menu-online")||null);
  }
 }
 /* rules button opens tutorial instead of long text */
