@@ -417,9 +417,10 @@ function startExecution(phase){
  b.cost=burstCost(b.queue.length);
  b.counter=normArr(phase.defQueue);b.defType=phase.defType;
  if(phase.combatFlips){
-   /* per step: array of per-battle flips (nested arrays may come
+   /* per step: array of per-battle rolls (nested arrays may come
       back from RTDB as numeric-keyed objects); legacy phases carry
-      a single boolean per step and pass through untouched */
+      booleans and pass through untouched (engine treats them as
+      final results) */
    var normFlips=function(a){return normArr(a).map(function(v){
      return (v&&typeof v==="object")?normArr(v):v;});};
    b.combatFlips={atk:normFlips(phase.combatFlips.atk),
@@ -495,13 +496,17 @@ function onPhase(phase){
       :Math.max(0,S.points[phase.attacker]-burstCost(normArr(phase.queue).length));
     /* defender is authoritative for its own post-cost points */
     ptsAfter[O.my]=Math.max(0,S.points[O.my]-defCost);
-    /* combat flips generated once at reveal and carried in the
-       execute phase, so both clients flip identically: per queued
-       step, one result per possible blocker battle (max 4) */
-    var stepFlips=function(){var a=[],i;
-      for(i=0;i<4;i++)a.push(Math.random()<0.5);return a;};
-    var flips={atk:normArr(phase.queue).map(stepFlips),
-               def:dq.map(stepFlips)};
+    /* combat rolls generated once at reveal and carried in the
+       execute phase, so both clients resolve identically: per
+       queued step, one uniform roll in (0,1) per possible blocker
+       battle (max 4). Success = roll < combatOdds(attacker,
+       blocker)/100 at execution, when blocker types are known —
+       syncing the roll (not a boolean) is what makes the odds
+       matrix work online. */
+    var stepRolls=function(){var a=[],i;
+      for(i=0;i<4;i++)a.push(0.001+Math.random()*0.998);return a;};
+    var flips={atk:normArr(phase.queue).map(stepRolls),
+               def:dq.map(stepRolls)};
     var exec={kind:"execute",epoch:O.gameId,attacker:phase.attacker,id:phase.id,
       queue:cleanRTDB(normArr(phase.queue)),defType:priv.defType,
       defQueue:cleanRTDB(dq),pointsAfter:ptsAfter,combatFlips:flips,

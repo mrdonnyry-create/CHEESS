@@ -508,14 +508,18 @@ function buildSeq(){
   /* both queues locked blind, no replanning; see buildBurstSeq */
   b.seq=buildBurstSeq(b.queue.length,b.counter?b.counter.length:null);
   b.seqIdx=0;
-  /* combat flips decided once at lock time: per queued step an
-     array of per-battle results (a slide can meet up to 4 blockers
-     before its destination within the queen's range of 5) */
+  /* combat rolls decided once at lock time: per queued step an
+     array of per-battle uniform rolls in (0,1) (a slide can meet
+     up to 4 blockers before its destination within the queen's
+     range of 5). The roll — not a boolean — is what gets synced:
+     success = roll < combatOdds(attacker,blocker)/100 is resolved
+     at execution, when the blocker type is actually known. */
   if(!b.combatFlips){
     b.combatFlips={atk:[],def:[]};
-    function stepFlips(){var a=[],i;for(i=0;i<4;i++)a.push(rand()<0.5);return a;}
-    b.queue.forEach(function(){b.combatFlips.atk.push(stepFlips());});
-    (b.counter||[]).forEach(function(){b.combatFlips.def.push(stepFlips());});
+    function stepRolls(){var a=[],i;
+      for(i=0;i<4;i++)a.push(0.001+rand()*0.998);return a;}
+    b.queue.forEach(function(){b.combatFlips.atk.push(stepRolls());});
+    (b.counter||[]).forEach(function(){b.combatFlips.def.push(stepRolls());});
   }
 }
 /* Cinematic blocked-path combat cut-in (Ludu's design):
@@ -600,7 +604,10 @@ function showCombatFlip(combat,cb){
   function stageCutin(){
     if(tok!==gameToken)return;
     anim=hold; /* input stays locked through the whole sequence */
-    burstBanner="⚔ 對峙！翻硬幣決鬥…";
+    var odds=typeof combat.odds==="number"?combat.odds:
+      combatOdds(combat.attacker.t,combat.blocker.t);
+    burstBanner="⚔ 對峙！"+NAMES[combat.attacker.t]+"衝"+NAMES[combat.blocker.t]+
+      "，勝率 "+odds+"%，翻硬幣決鬥…";
     render();
     var layer=document.getElementById("animlayer");
     /* attacker sprite on the left, blocker on the right; the loser
@@ -614,6 +621,8 @@ function showCombatFlip(combat,cb){
         '<div class="cf-flash"></div>'+
         '<div class="cf-stage"><div class="cf-shadow"></div>'+
           coinHtml()+'</div>'+
+        '<div class="cf-odds">'+NAMES[combat.attacker.t]+' vs '+
+          NAMES[combat.blocker.t]+' · 勝率 '+odds+'%</div>'+
         '<div class="cf-banner"></div>'+
       '</div>';
     var cutin=layer.querySelector(".cf-cutin");
@@ -677,6 +686,8 @@ function showCombatFlip(combat,cb){
       banner.classList.remove("show");
       var stage=layer.querySelector(".cf-stage");
       if(stage)stage.classList.add("gone");
+      var oddsEl=layer.querySelector(".cf-odds");
+      if(oddsEl)oddsEl.classList.add("gone");
       var dashMs=combatMs("dash");
       /* pixel distance between the two sprite slots */
       var dx=defEl.offsetLeft-atkEl.offsetLeft;
@@ -887,14 +898,16 @@ function executeQueuedStep(item,color,m){
   var b=S.burst;
   var flips=b.combatFlips&&b.combatFlips[item.side];
   var stepFlips=flips?flips[item.i]:undefined;
-  /* normalize: new phases carry an array per step; legacy phases a
-     single boolean; Firebase may return nested arrays as objects */
+  /* normalize: phases carry an array of rolls per step; legacy
+     phases a single boolean; Firebase may return nested arrays
+     as numeric-keyed objects */
   if(stepFlips&&typeof stepFlips==="object"&&!Array.isArray(stepFlips))
     stepFlips=Object.keys(stepFlips).sort(function(x,y){return x-y;})
       .map(function(k){return stepFlips[k];});
   var adapted=adaptQueued(S.board,color,m,{
     combatResults:Array.isArray(stepFlips)?stepFlips:undefined,
-    combatResult:typeof stepFlips==="boolean"?stepFlips:undefined,
+    combatResult:(typeof stepFlips==="boolean"||
+      typeof stepFlips==="number")?stepFlips:undefined,
     combatSeed:(b.id||"burst")+"|"+item.side+"|"+item.i+"|"+m.pieceId});
   if(!adapted.ok){
     if(item.side==="atk")b.results[item.i]="fail";else b.counterResults[item.i]="fail";

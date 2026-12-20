@@ -333,6 +333,16 @@
     transition:opacity .18s,transform .22s cubic-bezier(.2,1.6,.4,1)}
   .cf-banner.show{opacity:1;transform:translate(-50%,-50%) scale(1)}
   .cf-banner.lose{color:#ff8f84}
+  /* attacker win% pill during face-off + coin toss */
+  .cf-odds{position:absolute;left:50%;top:13%;z-index:10;
+    pointer-events:none;white-space:nowrap;
+    transform:translate(-50%,-50%);
+    font-size:3.6cqw;font-weight:900;letter-spacing:.04em;
+    padding:.55cqw 2cqw;border-radius:2cqw;
+    background:rgba(16,14,8,.78);color:#ffd75e;
+    border:.28cqw solid rgba(255,215,94,.55);
+    transition:opacity .25s}
+  .cf-odds.gone{opacity:0}
 
   /* blocked-path combat CUT-IN: board blurs/dims, both pieces appear
      as large sprites facing off directly on the board (no card).

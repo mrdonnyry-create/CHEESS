@@ -235,15 +235,21 @@ function kingSafety(board,color,atkByOp,k,enemyQR){
   for(var ri=0;ri<KING_RAYS.length;ri++){
     var rs=KING_RAYS[ri];
     for(var di=0;di<rs.dirs.length;di++){
-      var d=rs.dirs[di],rr=k.r,cc=k.c,step=0,blockers=0;
+      var d=rs.dirs[di],rr=k.r,cc=k.c,step=0,blockers=0,blockerT=null;
       while(step<7){
         rr+=d[0];cc+=d[1];step++;
         if(!inB(rr,cc))break;
         p=board[idx(rr,cc)];
         if(!p)continue;
-        if(p.c===color){blockers++;if(blockers>1)break;continue;}
+        if(p.c===color){blockers++;if(blockers>1)break;
+          if(!blockerT)blockerT=p.t;continue;}
         if(rs.types[p.t]&&step<=RANGE[p.t]+blockers){
-          if(blockers===1)score-=(p.t==="q"?150:85);
+          /* one blocker: the slider fights through it at the
+             combat-odds matrix rate, then takes the king — a pawn
+             shield vs a queen (75%) is far weaker than a queen
+             shield vs a bishop (35%) */
+          if(blockers===1)score-=Math.round((p.t==="q"?150:85)*
+            combatOdds(p.t,blockerT)/50);
           /* blockers===0 is check, handled by the king-attacked penalty */
         }
         break;
@@ -951,12 +957,54 @@ function chooseReaction(board,color,difficulty,points){
    is scored accordingly. */
 function capScore(s){return Math.max(-8000,Math.min(8000,s));}
 function simulateQueue(board,attacker,queue,reactionMove,counterQueue){
-  var b=cloneBoard(board),defender=opp(attacker),fails=0,i;
+  var b=cloneBoard(board),defender=opp(attacker),fails=0,i,evAdjust=0;
+  /* Blocked-path combat is probabilistic (odds matrix), so a step
+     is simulated on its all-win board and evAdjust subtracts the
+     expected material loss of the failure branches: failing battle
+     i (reach prob × (1−odds)) costs the attacker plus every
+     blocker/destination capture the all-win board took. A king
+     blocker is valued as odds × a won game instead of a certain
+     win. evAdjust is signed from the attacker's perspective. */
   function step(color,m){
-    var ad=adaptQueued(b,color,m);
+    var ad=adaptQueued(b,color,m,{combatResults:[0,0,0,0]});
     if(!ad.ok){fails++;return null;}
+    if(ad.combats&&ad.combats.length){
+      var sign=color===attacker?1:-1;
+      var atkT=ad.combats[0].attacker.t;
+      var destP=ad.move?b[idx(ad.move.tr,ad.move.tc)]:null;
+      var destVal=(destP&&destP.c!==color&&destP.t!=="k")?
+        VALUES[destP.t]:0;
+      var reach=1,penalty=0,kingProb=0;
+      for(var ci=0;ci<ad.combats.length;ci++){
+        var cb=ad.combats[ci],pWin=cb.odds/100;
+        if(cb.blocker.t==="k"){kingProb=reach*pWin;break;}
+        var diff=VALUES[atkT]+destVal;
+        for(var cj=ci;cj<ad.combats.length;cj++)
+          if(ad.combats[cj].blocker.t!=="k")
+            diff+=VALUES[ad.combats[cj].blocker.t];
+        penalty+=reach*(1-pWin)*diff;
+        reach*=pWin;
+      }
+      evAdjust-=sign*penalty;
+      /* remove captured blockers (all-win board), king excluded */
+      ad.combats.forEach(function(cb2){
+        if(cb2.blocker.t==="k")return;
+        var bp=b[idx(cb2.blocker.r,cb2.blocker.col)];
+        if(bp&&bp.id===cb2.blocker.id)b[idx(cb2.blocker.r,cb2.blocker.col)]=null;
+      });
+      if(kingProb>0){
+        evAdjust+=sign*(kingProb*8000-
+          (1-kingProb)*VALUES[atkT]*0.5);
+        return "kingCombat"; /* game almost surely decided here */
+      }
+    }
+    if(!ad.move)return null;
     var res=applyOnBoard(b,ad.move,null);
     return res.winner;
+  }
+  function done(winner){
+    return {board:b,winner:winner==="kingCombat"?null:winner,
+      fails:fails,evAdjust:evAdjust};
   }
   if(counterQueue){
     /* attacker first, then alternating; empty slots are skipped */
@@ -965,25 +1013,26 @@ function simulateQueue(board,attacker,queue,reactionMove,counterQueue){
       var it=seq[i];
       var w=it.side==="atk"?step(attacker,queue[it.i])
                            :step(defender,counterQueue[it.i]);
-      if(w)return {board:b,winner:w,fails:fails};
+      if(w)return done(w);
     }
   }else{
     if(reactionMove){
       var rr=applyOnBoard(b,reactionMove,null);
-      if(rr.winner)return {board:b,winner:rr.winner,fails:fails};
+      if(rr.winner)return done(rr.winner);
     }
     for(i=0;i<queue.length;i++){
       var w3=step(attacker,queue[i]);
-      if(w3)return {board:b,winner:w3,fails:fails};
+      if(w3)return done(w3);
     }
   }
-  return {board:b,winner:null,fails:fails};
+  return done(null);
 }
 function simValueFor(board,attacker,queue,reactionMove,counterQueue){
   var sim=simulateQueue(board,attacker,queue,reactionMove,counterQueue);
   if(sim.winner===attacker)return 100000;
   if(sim.winner===opp(attacker))return -100000;
-  return evalHard(sim.board,attacker,opp(attacker))-sim.fails*25;
+  return evalHard(sim.board,attacker,opp(attacker))-sim.fails*25+
+    (sim.evAdjust||0);
 }
 /* Moves the defender would plausibly pick blind (no queue knowledge),
    best first, with defender-perspective scores. */

@@ -307,11 +307,39 @@ function applyOnBoard(board,m,promo){
      captures the blocker and continues, failure loses the attacker.
      Own-piece blockers never trigger combat.
    - only truly impossible steps fail, always with a plain reason. */
-function combatFlip(seed){
+/* Blocked-path combat odds (attacker win %, Ludu-approved matrix):
+   stronger attacker / weaker blocker = higher chance. The king is
+   a weak fighter — a slider reaching him wins 95% (5% miracle).
+   Elite pawn （精兵） blocks at the knight/bishop tier. Single
+   source of truth: execution, cut-in UI, bot EV and docs all read
+   this table through combatOdds(). */
+var COMBAT_ODDS={
+  p:{b:65,r:70,q:75},
+  e:{b:55,r:60,q:65},
+  n:{b:55,r:60,q:65},
+  b:{b:55,r:60,q:65},
+  r:{b:45,r:50,q:55},
+  q:{b:35,r:40,q:50},
+  k:{b:95,r:95,q:95}
+};
+function combatOdds(attackerType,blockerType){
+  var row=COMBAT_ODDS[blockerType];
+  if(!row)return 50;
+  var v=row[attackerType];
+  return typeof v==="number"?v:50;
+}
+/* Deterministic uniform roll in [0,1) from a seed string, so both
+   online clients resolve the same battle identically. The synced
+   value is the ROLL, not a boolean: success = roll < odds/100 is
+   decided at execution time, when attacker/blocker types are known. */
+function combatRoll(seed){
  var h=2166136261,str=String(seed),i;
  for(i=0;i<str.length;i++){h^=str.charCodeAt(i);h=Math.imul(h,16777619);}
  h^=h>>>13;h=Math.imul(h,0x5bd1e995);h^=h>>>15;
- return (h>>>0)%2===0;
+ return (h>>>0)/4294967296;
+}
+function combatFlip(seed,odds){
+ return combatRoll(seed)<(typeof odds==="number"?odds:50)/100;
 }
 function adaptQueued(board,color,m,opts){
   /* Locate the queued piece by id, not by its planned square: if an
@@ -400,19 +428,25 @@ function adaptQueued(board,color,m,opts){
   }
   /* Blocked-path combat: a sliding piece whose planned line is
      blocked by enemies BEFORE the destination fights through them
-     ONE AT A TIME in path order. Each blocker gets its own 50/50
-     coin: success captures that blocker and the slide continues to
-     the next blocker (new coin); failure loses the attacking piece
-     and the step ends. An own piece anywhere on the path stops the
-     slide at the farthest reachable square before it (no coin),
-     even after earlier battles are won. A destination capture with
-     a clear path after the battles is an ordinary capture (no
-     coin). Capturing a king blocker ends the game immediately —
-     no further blockers are fought. Only execution passes opts;
-     planning/bot validation keeps the partial-move approximation.
-     Coin results come from opts.combatResults[battleIndex], falling
-     back to a deterministic per-battle seed so both online clients
-     flip identically even for legacy single-boolean phases. */
+     ONE AT A TIME in path order. Each blocker gets its own coin
+     flip at the matrix odds for attacker vs blocker type (see
+     COMBAT_ODDS): success captures that blocker and the slide
+     continues to the next blocker (new flip); failure loses the
+     attacking piece and the step ends. An own piece anywhere on
+     the path stops the slide at the farthest reachable square
+     before it (no flip), even after earlier battles are won. A
+     destination capture with a clear path after the battles is an
+     ordinary capture (no flip). Capturing a king blocker ends the
+     game immediately — no further blockers are fought. Only
+     execution passes opts; planning/bot validation keeps the
+     partial-move approximation.
+     Rolls come from opts.combatResults[battleIndex] as numbers in
+     [0,1) (success = roll < odds/100), generated once at lock /
+     reveal time and synced, so both online clients resolve
+     identically once the actual blocker type is known. Legacy
+     boolean entries (pre-matrix phases) are taken as final
+     results; missing entries fall back to a deterministic
+     per-battle seed. */
   if(opts&&(opts.combatResults!==undefined||opts.combatResult!==undefined||
       opts.combatSeed!==undefined)&&(p.t==="r"||p.t==="b"||p.t==="q")){
     var targets=[[m.tr,m.tc]];
@@ -448,23 +482,28 @@ function adaptQueued(board,color,m,opts){
         }
         if(blk.p.c===color){finalR=blk.r-sr2;finalC=blk.c-sc2;break;}
         var bi=combats.length;
-        var success;
-        if(opts.combatResults&&opts.combatResults[bi]!==undefined)
-          success=!!opts.combatResults[bi];
-        else if(bi===0&&opts.combatResult!==undefined)
-          success=!!opts.combatResult;
-        else success=combatFlip((opts.combatSeed!==undefined?
-          opts.combatSeed:"combat")+"|battle|"+bi+"|"+blk.p.id);
-        var combat={success:success,index:bi,
+        var odds=combatOdds(p.t,blk.p.t);
+        var entry=opts.combatResults?opts.combatResults[bi]:undefined;
+        if(entry===undefined&&bi===0)entry=opts.combatResult;
+        var success,roll=null;
+        if(typeof entry==="boolean")success=entry; /* legacy phase */
+        else{
+          roll=typeof entry==="number"?entry:
+            combatRoll((opts.combatSeed!==undefined?
+              opts.combatSeed:"combat")+"|battle|"+bi+"|"+blk.p.id);
+          success=roll<odds/100;
+        }
+        var combat={success:success,index:bi,odds:odds,roll:roll,
           attacker:{t:p.t,c:p.c,id:p.id,r:atkR,col:atkC},
           blocker:{t:blk.p.t,c:blk.p.c,id:blk.p.id,r:blk.r,col:blk.c}};
         combats.push(combat);
         if(!success){
-          notes.push("擋路戰鬥失敗，"+NAMES[p.t]+"被"+NAMES[blk.p.t]+"吃掉");
+          notes.push("擋路戰鬥失敗（勝率"+odds+"%），"+NAMES[p.t]+
+            "被"+NAMES[blk.p.t]+"吃掉");
           return {ok:true,combat:combats[0],combats:combats,move:null,
             note:notes.join("；")};
         }
-        notes.push("擋路戰鬥成功，吃掉擋路的"+NAMES[blk.p.t]);
+        notes.push("擋路戰鬥成功（勝率"+odds+"%），吃掉擋路的"+NAMES[blk.p.t]);
         sim[idx(blk.r,blk.c)]=null;
         atkR=blk.r-sr2;atkC=blk.c-sc2;
         if(blk.p.t==="k"){kingDown=true;finalR=blk.r;finalC=blk.c;break;}

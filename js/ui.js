@@ -1101,6 +1101,7 @@ window.__chess12={
   get lastHardSearch(){return lastHardSearch;},
   get difficulty(){return difficulty;},
   validateQueued:validateQueued,adaptQueued:adaptQueued,
+  combatOdds:combatOdds,COMBAT_ODDS:COMBAT_ODDS,
   initialBoard:initialBoard,applyOnBoard:applyOnBoard,
   isPromotion:isPromotion,transformType:transformType,
   render:render,startGame:startGame,startBurst:startBurst,

@@ -162,9 +162,9 @@ function genLiveEvent(){
   }
   var color2=item.side==="atk"?live.attacker:defender;
   var m=(item.side==="atk"?live.queue:live.counter)[item.i];
-  var battleFlips=[],bfi;
-  for(bfi=0;bfi<4;bfi++)battleFlips.push(rand()<0.5);
-  var adapted=adaptQueued(S.board,color2,m,{combatResults:battleFlips});
+  var battleRolls=[],bfi;
+  for(bfi=0;bfi<4;bfi++)battleRolls.push(0.001+rand()*0.998);
+  var adapted=adaptQueued(S.board,color2,m,{combatResults:battleRolls});
   if(adapted.combats&&adapted.combats.length){
     return {k:"combat",counter:item.side==="def",c:color2,step:item.i,
       prefix:item.prefix,combat:adapted.combats[0],combats:adapted.combats,
@@ -231,7 +231,9 @@ function applySpecEvent(ev,done){
     spec.commentClass="hot";
     (function runSpecBattle(ci){
       var combat=combats[ci];
-      spec.comment="🪙 "+ev.prefix+"擋路戰鬥"+(combats.length>1?"（第"+(ci+1)+"場）":"")+"："+
+      spec.comment="🪙 "+ev.prefix+"擋路戰鬥"+(combats.length>1?"（第"+(ci+1)+"場）":"")+
+        "（勝率"+(typeof combat.odds==="number"?combat.odds:
+          combatOdds(combat.attacker.t,combat.blocker.t))+"%）："+
         (combat.success?"成功，吃掉擋路的"+NAMES[combat.blocker.t]+"繼續前進":
         "失敗，"+NAMES[combat.attacker.t]+"被吃掉");
       render();
