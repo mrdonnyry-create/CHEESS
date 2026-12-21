@@ -15,7 +15,8 @@ var FB_CONFIG={apiKey:"AIzaSyB__jzAKwWzBiJsKXsQ75Xtcc1R4ZF4h6E",
 var O={uid:null,code:null,my:null,roomRef:null,players:{},presence:{},
  gameId:0,seats:{},loadedEpoch:0,transitioning:false,adoptingEpoch:0,
  handledPhase:"",execId:"",started:false,drawFrom:null,rematchFrom:null,
- rematchSent:false,rematchState:null,rematchTimer:null,
+ rematchSent:false,rematchState:null,rematchTimer:null,rematchNext:null,
+ pendingNext:null,joiningNextCode:null,creatingNext:false,
  snapshotTimer:null,colorChoice:"random"};
 /* Remember last room+color locally: if anonymous-auth uid changes
    (iOS Safari storage eviction / private mode), rejoining the same
@@ -83,7 +84,7 @@ function leaveRoom(){
  O.code=null;O.my=null;O.roomRef=null;O.handledPhase="";O.execId="";
  O.drawFrom=null;O.rematchFrom=null;O.rematchSent=false;O.gameId=0;
  O.seats={};O.loadedEpoch=0;O.transitioning=false;O.adoptingEpoch=0;
- O.rematchState=null;clearTimeout(O.rematchTimer);
+ O.rematchState=null;O.rematchNext=null;O.pendingNext=null;O.joiningNextCode=null;O.creatingNext=false;clearTimeout(O.rematchTimer);
  forgetRoom();clearJoinInput();
  updateOnlinePanel();
 }
@@ -184,6 +185,7 @@ function loadSnapshot(snap){
  S.winReason=snap.winReason||"";S.draw=!!snap.draw;
  S.burst=null;S.planColor=null;coverInfo=null;planBoard=null;planQueue=[];
  S.phase=(S.winner||S.draw)?"over":"player";
+ if(S.phase==="over")O.drawFrom=null;
  var hist=normArr(snap.history);
  if(hist.length){
    gameHistory=hist.map(function(h){var c=h.capturedBy||{};
@@ -535,14 +537,15 @@ function applyRemoteAction(a){
    if(a.color==="b")S.turnNo++;
    S.turnColor=opp(a.color);S.phase="player";render();return;}
  if(a.type==="resign"){
+   clearDrawOffer();
    S.winner=opp(a.color);S.winReason=colorName(a.color)+"認輸";
    S.phase="over";S.burst=null;logLine((a.color==="w"?"白":"黑")+" 認輸",true);
    render();return;}
- if(a.type==="drawOffer"){O.drawFrom=a.color;updateOnlinePanel();
+ if(a.type==="drawOffer"){if(S.phase==="over")return;O.drawFrom=a.color;updateOnlinePanel();
    transientMsg="對方提和，在線上對戰區接受或拒絕";render();return;}
- if(a.type==="drawAccept"){S.draw=true;S.winner=null;S.winReason="雙方同意和棋";
+ if(a.type==="drawAccept"){if(S.phase==="over")return;O.drawFrom=null;S.draw=true;S.winner=null;S.winReason="雙方同意和棋";
    S.phase="over";logLine("雙方同意和棋",true);render();return;}
- if(a.type==="drawDecline"){transientMsg="對方拒絕和棋，繼續對局";render();return;}
+ if(a.type==="drawDecline"){O.drawFrom=null;transientMsg="對方拒絕和棋，繼續對局";render();return;}
  if(a.type==="rematchOffer"){ /* legacy client: persist its offer */
    writeRematchOffer(a.color,a.uid);return;}
  if(a.type==="rematchCancel"){cancelRematchOffer(a.color);return;}
@@ -576,6 +579,7 @@ function currentSeats(){
             b:(O.seats&&O.seats.b)||O.players.b||null};
  return seats;
 }
+function clearDrawOffer(){if(O.drawFrom){O.drawFrom=null;updateOnlinePanel();}}
 function deriveRematchFlags(){
  var r=O.rematchState,offers=(r&&r.epoch===O.gameId&&r.offers)||{};
  O.rematchSent=!!(O.my&&offers[O.my]);
@@ -585,95 +589,174 @@ function writeRematchOffer(color,uid){
  if(!O.roomRef||!color)return Promise.resolve();
  var epoch=O.gameId,seats=currentSeats();
  return roomPath("public/rematch").transaction(function(cur){
-   if(cur&&cur.epoch>epoch)return; /* future epoch: don't touch */
+   if(cur&&cur.epoch>epoch)return;
    if(!cur||cur.epoch<epoch)cur={epoch:epoch,status:"offered",offers:{}};
-   if(cur.status==="starting")return;
+   if(cur.status==="ready"||cur.nextCode)return;
    cur.offers=cur.offers||{};
    if(!cur.offers[color])cur.offers[color]={uid:uid||O.uid,ts:Date.now()};
    if(seats.w&&seats.b)cur.seatsBefore=seats;
    cur.updatedBy=O.uid;cur.ts=Date.now();
    return cur;
- }).catch(function(e){omsg("再來一局邀請失敗："+e.message,true);});
+ }).then(function(){attemptStartRematch(false);})
+ .catch(function(e){omsg("再來一局邀請失敗："+e.message,true);});
 }
 function cancelRematchOffer(color){
  if(!O.roomRef||!color)return Promise.resolve();
  var epoch=O.gameId;
  return roomPath("public/rematch").transaction(function(cur){
-   if(!cur||cur.epoch!==epoch||cur.status==="starting")return;
+   if(!cur||cur.epoch!==epoch||cur.status!=="offered")return;
    if(cur.offers)delete cur.offers[color];
    if(!cur.offers||(!cur.offers.w&&!cur.offers.b))return null;
    cur.updatedBy=O.uid;cur.ts=Date.now();return cur;
  }).catch(function(e){omsg("取消邀請失敗："+e.message,true);});
 }
+function rematchAge(v){return Date.now()-((v&&(v.startedAt||v.ts))||0);}
 function onRematchState(v){
- if(v&&v.epoch&&v.epoch<O.gameId)v=null; /* finished epoch */
+ if(v&&v.epoch&&v.epoch<O.gameId)v=null;
  O.rematchState=v||null;deriveRematchFlags();
+ if(S&&S.phase==="over")clearDrawOffer();
  updateOnlinePanel();render();
  if(!v||v.epoch!==O.gameId)return;
+ if(v.nextCode){onRematchNext({code:v.nextCode,epoch:v.epoch,fromCode:O.code,
+   seatsBefore:v.seatsBefore,createdBy:v.creator});return;}
  var offers=v.offers||{};
- if(offers.w&&offers.b)attemptStartRematch();
- else if(v.status==="starting")scheduleRematchRecovery(v);
+ if(offers.w&&offers.b){
+   if(v.status==="creating"||v.status==="starting")scheduleRematchRecovery(v);
+   attemptStartRematch(false);
+ }
 }
 function scheduleRematchRecovery(v){
  clearTimeout(O.rematchTimer);
- var wait=Math.max(600,4500-(Date.now()-(v.startedAt||0)));
  O.rematchTimer=setTimeout(function(){
-   if(O.rematchState&&O.rematchState.status==="starting"&&
-      O.rematchState.epoch===O.gameId)attemptStartRematch();
- },wait);
+   var r=O.rematchState;
+   if(!r||r.epoch!==O.gameId||r.nextCode)return;
+   render(); /* refresh retry label */
+   if(rematchAge(r)>4000)attemptStartRematch(true);
+   else scheduleRematchRecovery(r);
+ },850);
 }
-function attemptStartRematch(){
- if(!O.roomRef||O.transitioning)return;
- var epoch=O.gameId;
+function attemptStartRematch(force){
+ if(!O.roomRef||O.creatingNext||O.joiningNextCode||O.rematchNext)return;
+ if(O.transitioning&&!force)return;
+ var epoch=O.gameId,oldCode=O.code,myOldColor=O.my;
  roomPath("public/rematch").transaction(function(cur){
-   if(!cur||cur.epoch!==epoch)return;
+   if(!cur||cur.epoch!==epoch||cur.nextCode||cur.status==="ready")return;
    var offers=cur.offers||{};
    if(!offers.w||!offers.b)return;
-   if(cur.status==="offered"){
-     cur.status="starting";cur.starter=O.uid;cur.startedAt=Date.now();
-     var seatsNow=currentSeats();
-     if(seatsNow.w&&seatsNow.b)cur.seatsBefore=seatsNow;
-     return cur;
-   }
-   if(cur.status==="starting"&&Date.now()-(cur.startedAt||0)>4000){
-     /* starter crashed/refreshed mid-transition: reclaim */
-     cur.starter=O.uid;cur.startedAt=Date.now();return cur;
-   }
-   return; /* another starter is on it */
- }).then(function(res){
-   if(res.committed&&res.snapshot.val())completeRematch(res.snapshot.val());
-   else if(O.rematchState&&O.rematchState.status==="starting")
-     scheduleRematchRecovery(O.rematchState);
- }).catch(function(e){omsg("再來一局同步失敗："+e.message,true);});
-}
-function completeRematch(claim){
- var oldEpoch=claim.epoch,newEpoch=oldEpoch+1;
- var before=claim.seatsBefore||currentSeats();
- if(!before.w||!before.b){omsg("再來一局失敗：找不到雙方座位",true);return;}
- var swapped={w:before.b,b:before.w};
- var init=cleanRTDB(initialSnapshot(newEpoch));
- roomPath("public").transaction(function(cur){
-   if(!cur)return;
-   var curEpoch=(cur.state&&cur.state.epoch)||cur.gameId||oldEpoch;
-   if(curEpoch!==oldEpoch)return; /* already transitioned */
-   if(!cur.rematch||cur.rematch.epoch!==oldEpoch||
-      cur.rematch.status!=="starting")return;
-   cur.state={epoch:newEpoch,seats:swapped};
-   cur.gameId=newEpoch;
-   cur.snapshot=init;
-   cur.phase={kind:"turn",epoch:newEpoch,by:O.uid,ts:Date.now()};
-   cur.actions=null;cur.rematch=null;
+   if(cur.failedAt&&!force&&Date.now()-cur.failedAt<=4000)return;
+   var creating=(cur.status==="creating"||cur.status==="starting");
+   if(creating&&!force&&rematchAge(cur)<=4000)return;
+   if(creating&&cur.creator===O.uid&&!force)return;
+   cur.status="creating";cur.creator=O.uid;cur.starter=O.uid;
+   cur.startedAt=Date.now();cur.ts=Date.now();
+   var seatsNow=currentSeats();
+   if(seatsNow.w&&seatsNow.b)cur.seatsBefore=seatsNow;
+   else if(offers.w.uid&&offers.b.uid)
+     cur.seatsBefore={w:offers.w.uid,b:offers.b.uid};
    return cur;
  }).then(function(res){
-   /* mirror seats into players/ (legacy readers); public/state is
-      authoritative, so a crash before this is repaired on join */
-   return roomPath("players").update({white:swapped.w,black:swapped.b})
-     .catch(function(){});
+   var claim=res.snapshot&&res.snapshot.val();
+   if(res.committed&&claim&&claim.creator===O.uid)
+     createNextRoom(claim,oldCode,myOldColor);
+   else if(O.rematchState)scheduleRematchRecovery(O.rematchState);
+ }).catch(function(e){omsg("再來一局同步失敗："+e.message,true);
+   if(O.rematchState)scheduleRematchRecovery(O.rematchState);});
+}
+function createNextRoom(claim,oldCode,myOldColor){
+ if(O.creatingNext)return;
+ O.creatingNext=true;clearDrawOffer();
+ var newColor=opp(myOldColor);
+ transientMsg="雙方已同意，正在建立新房間…";render();
+ createRoomWithColor(newColor).then(function(code){
+   O.pendingNext={code:code,color:newColor,oldCode:oldCode,epoch:claim.epoch};
+   return publishNextRoom(claim,oldCode);
  }).then(function(){
-   return roomPath("public/state").once("value");
- }).then(function(snap){adoptEpochState(snap.val());})
- .catch(function(e){omsg("重開失敗："+e.message,true);
-   scheduleRematchRecovery(claim);});
+   O.creatingNext=false;
+   var pn=O.pendingNext;
+   if(pn)joinNextRoom(pn.code,pn.color,true);
+ }).catch(function(e){
+   O.creatingNext=false;
+   omsg("建立新房間失敗，可點按鈕重試："+e.message,true);
+   transientMsg="建立新房間失敗，點「再來一局」重試";render();
+   /* fall back to offered so either side can retry the claim */
+   if(O.code===oldCode&&O.roomRef){
+     roomPath("public/rematch").transaction(function(cur){
+       if(!cur||cur.epoch!==claim.epoch||cur.nextCode)return;
+       if(cur.creator!==O.uid)return;
+       cur.status="offered";cur.creator=null;cur.starter=null;
+       cur.startedAt=null;cur.failedAt=Date.now();cur.ts=Date.now();return cur;
+     }).catch(function(){});
+   }
+ });
+}
+function publishNextRoom(claim,oldCode){
+ var pn=O.pendingNext;
+ if(!pn||O.code!==oldCode)return Promise.resolve();
+ var next={code:pn.code,epoch:claim.epoch,fromCode:oldCode,
+   createdBy:O.uid,seatsBefore:claim.seatsBefore||currentSeats(),ts:Date.now()};
+ return roomPath("public/rematch").transaction(function(cur){
+   if(!cur||cur.epoch!==claim.epoch)return;
+   if(cur.nextCode&&cur.nextCode!==pn.code)return;
+   cur.status="ready";cur.nextCode=pn.code;cur.ts=Date.now();return cur;
+ }).then(function(res){
+   if(!res.committed&&!(res.snapshot.val()&&
+      res.snapshot.val().nextCode===pn.code))
+     throw new Error("新房號發布失敗");
+   return roomPath("public/rematchNext").set(cleanRTDB(next));
+ });
+}
+function onRematchNext(v){
+ if(!v||!v.code||v.code===O.code)return;
+ if(v.fromCode&&v.fromCode!==O.code)return;
+ if(v.epoch&&O.gameId&&v.epoch!==O.gameId)return;
+ O.rematchNext=v;clearDrawOffer();updateOnlinePanel();render();
+ joinNextRoom(v.code,opp(O.my),v.createdBy===O.uid);
+}
+function joinNextRoom(code,color,isCreator){
+ if(!code||code===O.code||O.joiningNextCode===code)return;
+ O.joiningNextCode=code;clearDrawOffer();clearTimeout(O.rematchTimer);
+ setTimeout(function(){if(O.code!==code&&O.joiningNextCode===code){
+   O.joiningNextCode=null;transientMsg="加入新房間逾時，點按鈕重試";render();}},6000);
+ transientMsg="新房間 "+code+" 已建立，正在加入（交換先後手）…";
+ omsg("正在加入新房間 "+code);render();
+ if(isCreator){
+   /* creator already occupies the swapped-color slot */
+   joinRoom(code,color);
+ }else{
+   /* claim the open (swapped-color) slot through the normal path;
+      remembered color is updated first for uid-reclaim logic */
+   try{localStorage.setItem("cheess-room",
+     JSON.stringify({code:code,color:color}));}catch(e){}
+   joinByCode(code);
+ }
+}
+function requestRematch(){
+ if(O.pendingNext&&O.code===O.pendingNext.oldCode){
+   var pn=O.pendingNext,claim=O.rematchState||{epoch:O.gameId};
+   publishNextRoom(claim,pn.oldCode).then(function(){
+     joinNextRoom(pn.code,pn.color,true);
+   }).catch(function(e){omsg("新房號發布失敗："+e.message,true);});
+   return;}
+ if(O.rematchNext){joinNextRoom(O.rematchNext.code,opp(O.my),
+   O.rematchNext.createdBy===O.uid);return;}
+ if(!O.code){transientMsg="先建立或加入房間";render();return;}
+ if(S.phase!=="over"){transientMsg="對局結束後才能再來一局";render();return;}
+ clearDrawOffer();
+ var r=O.rematchState,offers=(r&&r.offers)||{};
+ if(offers.w&&offers.b){
+   if((r.status==="creating"||r.status==="starting")&&rematchAge(r)<=4000&&!O.creatingNext){
+     transientMsg="雙方已同意，正在建立新房間…";render();return;}
+   transientMsg="重新建立新房間…";render();
+   attemptStartRematch(true);return;}
+ if(O.transitioning){transientMsg="同步中…";render();return;}
+ if(O.rematchSent&&!O.rematchFrom){
+   transientMsg="已取消再來一局邀請";
+   cancelRematchOffer(O.my).then(function(){render();});render();return;}
+ transientMsg=O.rematchFrom?"已接受，交換先後手開新房間…":
+   (oppOnline()?"已邀請再來一局（交換先後手），等對方接受（再點一次取消）"
+   :"對方目前離線：邀請已保存，他回來會看到（再點一次取消）");
+ writeRematchOffer(O.my,O.uid).then(function(){render();});
+ render();
 }
 function adoptEpochState(state){
  if(!state||!state.epoch||!O.roomRef)return;
@@ -729,7 +812,7 @@ captureBtn("btn-resign",function(){
  if(S.phase==="over"){transientMsg="對局已結束";render();return;}
  if(!O.code)return;
  if(!resignArmed){resignArmed=true;render();return;}
- resignArmed=false;gameToken++;cancelAnim();
+ resignArmed=false;gameToken++;cancelAnim();clearDrawOffer();
  S.winner=opp(O.my);S.winReason=colorName(O.my)+"認輸";S.phase="over";S.burst=null;
  logLine((O.my==="w"?"白":"黑")+" 認輸",true);
  sendAction({type:"resign",color:O.my});writeSnapshot("over");render();});
@@ -791,16 +874,16 @@ function initialSnapshot(epoch){
    arrowFail:false}]});
  S=keep;return snap;
 }
-function createRoom(){
- initFirebase().then(function(){
+function createRoomWithColor(chosen){
+ return initFirebase().then(function(){
   var attempt=function(tries){
    if(tries<=0)throw new Error("房號都被佔用了，再試一次");
    var code=genCode(),ref=firebase.database().ref("rooms/"+code);
-   var chosen=O.colorChoice==="random"?(Math.random()<0.5?"w":"b"):O.colorChoice;
+   if(code===O.code)return attempt(tries-1);
    var slot=chosen==="w"?"white":"black";
    return ref.child("players").once("value").then(function(snap){
     var p=snap.val()||{};
-    if(p.white||p.black)return attempt(tries-1); /* collision: retry */
+    if(p.white||p.black)return attempt(tries-1);
     return ref.child("players/"+slot).transaction(function(cur){
       if(cur)return;return O.uid;
     }).then(function(res){
@@ -809,11 +892,18 @@ function createRoom(){
       return ref.child("public").set({gameId:1,
         state:{epoch:1,seats:seats},
         phase:{kind:"waiting",epoch:1,by:O.uid,ts:Date.now()},
-        snapshot:cleanRTDB(initialSnapshot(1)),presence:{}});
-    }).then(function(){joinRoom(code,chosen,true);});
+        snapshot:cleanRTDB(initialSnapshot(1)),presence:{}})
+        .then(function(){return code;});
+    });
    });
   };
   return attempt(50);
+ });
+}
+function createRoom(){
+ var chosen=O.colorChoice==="random"?(Math.random()<0.5?"w":"b"):O.colorChoice;
+ createRoomWithColor(chosen).then(function(code){
+   joinRoom(code,chosen,true);
  }).catch(function(e){omsg("建立房間失敗："+e.message+
    "（請確認 Realtime Database 規則已發布）",true);});
 }
@@ -868,8 +958,14 @@ function joinByCode(code){
    "（請確認匿名登入已啟用、資料庫規則已發布）",true);});
 }
 function joinRoom(code,color,created){
+ if(O.roomRef&&O.code&&O.code!==code){
+   try{roomPath("public/presence/"+O.uid).remove();}catch(e){}
+   O.roomRef.off();clearTimeout(O.rematchTimer);clearTimeout(O.snapshotTimer);
+ }
  O.code=code;O.my=color;O.handledPhase="";O.execId="";O.seenLogLen=0;
  O.drawFrom=null;O.rematchFrom=null;O.rematchSent=false;O.rematchState=null;
+ O.rematchNext=null;O.pendingNext=null;O.creatingNext=false;
+ if(O.joiningNextCode===code)O.joiningNextCode=null;
  O.gameId=0;O.seats={};O.loadedEpoch=0;O.transitioning=true;O.adoptingEpoch=0;
  O.roomRef=firebase.database().ref("rooms/"+code);
  history.replaceState(null,"","?room="+code);
@@ -904,6 +1000,7 @@ function joinRoom(code,color,created){
   O.transitioning=false;
   restorePhase(pub.phase);
   onRematchState(pub.rematch||null);
+  if(pub.rematchNext)onRematchNext(pub.rematchNext);
   updateOnlinePanel();render();
  }).catch(function(e){O.transitioning=false;
    omsg("同步房間失敗："+e.message,true);});
@@ -937,6 +1034,8 @@ function joinRoom(code,color,created){
  });
  roomPath("public/rematch").on("value",function(snap){
    onRematchState(snap.val());});
+ roomPath("public/rematchNext").on("value",function(snap){
+   onRematchNext(snap.val());});
  /* child_added replays history on (re)join; snapshot already contains
     those moves, so skip everything that existed at join time.
     Rematch offers no longer ride this log (see public/rematch). */
@@ -995,8 +1094,9 @@ function updateOnlinePanel(){
  var msgEl=$("online-msg");
  if(msgEl&&oppUid&&/等待對手加入|已加入房間|房間已建立/.test(msgEl.textContent))
    msgEl.textContent="";
- $("online-draw").style.display=O.drawFrom?"inline-block":"none";
- $("online-draw-no").style.display=O.drawFrom?"inline-block":"none";
+ var showDraw=!!O.drawFrom&&S&&S.phase!=="over"&&!O.rematchNext;
+ $("online-draw").style.display=showDraw?"inline-block":"none";
+ $("online-draw-no").style.display=showDraw?"inline-block":"none";
  $("online-rematch").style.display="none"; /* one rematch button only: result modal */
 }
 Array.prototype.forEach.call(document.querySelectorAll(".color-choice"),function(btn){
@@ -1014,6 +1114,7 @@ $("btn-copy-link").addEventListener("click",function(){
  if(!O.code){omsg("先建立房間",true);return;}
  copyText(location.origin+location.pathname+"?room="+O.code,this,"已複製連結 ✓");});
 $("online-draw").addEventListener("click",function(){
+ if(S.phase==="over"){O.drawFrom=null;updateOnlinePanel();render();return;}
  sendAction({type:"drawAccept",color:O.my});
  S.draw=true;S.winner=null;S.winReason="雙方同意和棋";S.phase="over";
  logLine("雙方同意和棋",true);O.drawFrom=null;updateOnlinePanel();
@@ -1072,10 +1173,14 @@ render=function(){
    if(!isPlanning()&&S.phase!=="playerReaction")undoBtn.disabled=true;}
  var aux=$("btn-aux");
  if(aux&&!isPlanning()){aux.textContent="🤝 提和";aux.disabled=!O.code||S.phase!=="player";}
- var starting=O.rematchState&&O.rematchState.status==="starting";
- var rematchLabel=starting?"新局準備中…":(O.rematchFrom?
+ if(S.phase==="over"&&(O.drawFrom||
+   $("online-draw").style.display!=="none")){O.drawFrom=null;updateOnlinePanel();}
+ var rstate=O.rematchState;
+ var creating=rstate&&(rstate.status==="creating"||rstate.status==="starting");
+ var rematchLabel=O.rematchNext?("加入新房間 "+O.rematchNext.code):
+   (creating?(rematchAge(rstate)>4000?"新房間卡住了，點此重試":"正在建立新房間…"):(O.rematchFrom?
    "接受再來一局（交換先後手）":(O.rematchSent?
-   "已邀請，等對方接受（點取消）":"再來一局（交換先後手）"));
+   "已邀請，等對方接受（點取消）":"再來一局（交換先後手）")));
  var rs=$("btn-restart");
  /* exactly one visible rematch control: result modal normally,
     this button only while reviewing (modal hidden) */
