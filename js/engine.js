@@ -314,12 +314,12 @@ function applyOnBoard(board,m,promo){
    source of truth: execution, cut-in UI, bot EV and docs all read
    this table through combatOdds(). */
 var COMBAT_ODDS={
-  p:{b:55,r:60,q:65},
-  e:{b:45,r:50,q:55},
-  n:{b:45,r:50,q:55},
-  b:{b:45,r:50,q:55},
-  r:{b:35,r:40,q:45},
-  q:{b:25,r:30,q:40},
+  p:{b:50,r:55,q:60},
+  e:{b:40,r:45,q:50},
+  n:{b:40,r:45,q:50},
+  b:{b:40,r:45,q:50},
+  r:{b:30,r:35,q:40},
+  q:{b:20,r:25,q:35},
   k:{b:95,r:95,q:95}
 };
 function combatOdds(attackerType,blockerType){

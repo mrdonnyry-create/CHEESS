@@ -246,8 +246,8 @@ function kingSafety(board,color,atkByOp,k,enemyQR){
         if(rs.types[p.t]&&step<=RANGE[p.t]+blockers){
           /* one blocker: the slider fights through it at the
              combat-odds matrix rate, then takes the king — a pawn
-             shield vs a queen (65%) is far weaker than a queen
-             shield vs a bishop (25%) */
+             shield vs a queen (60%) is far weaker than a queen
+             shield vs a bishop (20%) */
           if(blockers===1)score-=Math.round((p.t==="q"?150:85)*
             combatOdds(p.t,blockerT)/50);
           /* blockers===0 is check, handled by the king-attacked penalty */
